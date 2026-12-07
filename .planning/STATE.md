@@ -111,4 +111,9 @@ Resume file: .planning/phases/A-foundation-stabilization/A-CONTEXT.md
 | macOS Intel | ❌ | pyke 不提供 `x86_64-apple-darwin` 预编译（CDN 404），workflow 里的 universal2 1.18.1 既下载不到也与 ort 2.0 要求的 API 24 不匹配 |
 | Windows | ❌ | ort-sys 2.0.0-rc.12 `copy_dylibs` 在 runner 上 panic（`fs::copy` ENOENT，上游 bug）；pyke 的 Windows 包本身可下载（200） |
 
-待办：Intel 需改用 Microsoft `onnxruntime-osx-x64-1.24.x` + `ORT_LIB_LOCATION`；Windows 需同样方式绕过 `copy_dylibs`，并把 `onnxruntime.dll` 一并打进 bundle。
+已核实：Microsoft 的 `v1.24.2` 下没有 `onnxruntime-osx-x64` / `osx-universal2` 资产（均 404），
+说明该系列未发布 macOS x64 包；workflow 已改为遍历 1.23.2–1.24.3 × 两种命名，命中即用。
+若全部落空，Intel 版需自编译 ONNX Runtime 才可支持。
+
+待办：Windows 需绕过 `copy_dylibs`（用 `ORT_LIB_LOCATION` + `ORT_PREFER_DYNAMIC_LINK=1`），
+并把 `onnxruntime.dll` 打进 bundle，否则装上也起不来。

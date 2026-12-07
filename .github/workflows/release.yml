@@ -131,16 +131,22 @@ jobs:
         if: matrix.name == 'macOS-Intel'
         run: |
           set -euo pipefail
-          for name in onnxruntime-osx-x64-1.24.2 onnxruntime-osx-universal2-1.24.2; do
-            url="https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/${name}.tgz"
+          # 已核实：Microsoft 的 v1.24.2 下没有 osx-x64 / osx-universal2 资产（均 404）。
+          # 这里把相邻版本和命名都试一遍，命中就用；全不中说明该系列未发布 macOS x64 包，
+          # Intel 版需自编译 ONNX Runtime 才能支持。
+          for ver in 1.24.3 1.24.2 1.24.1 1.24.0 1.23.2; do
+          for name in onnxruntime-osx-x64 onnxruntime-osx-universal2; do
+            url="https://github.com/microsoft/onnxruntime/releases/download/v${ver}/${name}-${ver}.tgz"
             if curl -fsSL -o /tmp/ort.tgz "$url"; then
+              pkg="${name}-${ver}"
               tar xzf /tmp/ort.tgz
-              echo "ORT_LIB_LOCATION=$(pwd)/${name}/lib" >> "$GITHUB_ENV"
+              echo "ORT_LIB_LOCATION=$(pwd)/${pkg}/lib" >> "$GITHUB_ENV"
               echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
               echo "using $url"
               exit 0
             fi
             echo "miss: $url"
+          done
           done
           echo "::error::no usable ONNX Runtime package for macOS Intel"
           exit 1
