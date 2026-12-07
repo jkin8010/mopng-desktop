@@ -20,4 +20,6 @@ jobs:
         run: |
           git remote add gitee "https://${{ secrets.GITEE_USERNAME }}:${{ secrets.GITEE_TOKEN }}@gitee.com/jkin8010/mopng-desktop.git"
           git push gitee --all
-          git push gitee --tags
+          # 发布 tag 可能被重建（指向新提交），此时普通 --tags 会因
+          # "already exists" 直接失败；tag 是发布标记，强制对齐到 GitHub。
+          git push gitee --tags --force
