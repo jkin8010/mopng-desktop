@@ -9,10 +9,15 @@ use crate::commands::ModelSource;
 
 pub mod birefnet;
 pub mod descriptor;
+pub mod onnx_mask;
 pub mod registry;
 pub mod rmbg;
 
+/// Serde stays camelCase to match the frontend's comparisons ("loaded",
+/// "notDownloaded", {"error": ...}); the default PascalCase silently never matched,
+/// which left the "正在切换至 …" banner on screen forever.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ModelState {
     NotDownloaded,
     Loading,
@@ -158,7 +163,8 @@ pub fn switch_model(model_id: String, app: tauri::AppHandle) -> Result<(), Strin
 #[tauri::command]
 pub fn scan_models(app: tauri::AppHandle) -> Result<Vec<registry::ModelInfo>, String> {
     let models_dir = registry::model_dir(&app)?;
-    let descriptors = registry::scan_models_directory(&models_dir);
+    // Disk descriptors first, compile-time defaults merged in for undownloaded models.
+    let descriptors = registry::load_descriptors(&models_dir);
 
     {
         let mut lock = registry::DESCRIPTORS

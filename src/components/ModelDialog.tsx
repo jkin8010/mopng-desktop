@@ -54,6 +54,7 @@ export function ModelDialog() {
   const [manualUrl, setManualUrl] = useState<string>("");
   const [showManualUrl, setShowManualUrl] = useState<boolean>(false);
   const [downloadErrors, setDownloadErrors] = useState<SourceError[]>([]);
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
 
   const activeModel = availableModels.find((m) => m.id === activeModelId);
   const modelDisplayName = activeModel?.name ?? "AI 模型";
@@ -114,13 +115,16 @@ export function ModelDialog() {
   }, [setModelStatus]);
 
   // 加载可用下载源（仅作信息展示，后端自动回退遍历）
+  // 依赖 activeModelId：不同模型的内置源不同（BEN3 / BiRefNet v2 官方无 ONNX，源为空）
   useEffect(() => {
+    setSourcesLoaded(false);
     invoke<ModelSource[]>("get_model_sources", { modelId: activeModelId }).then((srcs) => {
       setSources(srcs);
+      setSourcesLoaded(true);
     }).catch(() => {
-      // ignore
+      setSourcesLoaded(true);
     });
-  }, []);
+  }, [activeModelId, modelDialogOpen]);
 
   const handleDownload = useCallback(async () => {
     try {
@@ -198,7 +202,7 @@ export function ModelDialog() {
       ...useStore.getState().modelStatus,
       downloading: false,
     });
-  }, [setModelStatus]);
+  }, [setModelStatus, activeModelId]);
 
   const handleClose = useCallback(() => {
     // Only allow close if model exists or not downloading
@@ -249,9 +253,15 @@ export function ModelDialog() {
                   <Download className="w-4 h-4" />
                   <span>模型: {modelFilename}</span>
                 </div>
-                <div className="text-muted-foreground">
-                  模型大小将在开始下载后显示
-                </div>
+                {sourcesLoaded && sources.length === 0 ? (
+                  <div className="text-muted-foreground">
+                    官方仅发布 PyTorch 权重，没有 {modelFilename}。用 scripts/ 下的导出脚本生成后放入模型目录，再重新打开本窗口。
+                  </div>
+                ) : (
+                  <div className="text-muted-foreground">
+                    模型大小将在开始下载后显示
+                  </div>
+                )}
               </div>
 
               {/* 下载源列表（信息展示，后端自动回退遍历） */}
@@ -376,7 +386,7 @@ export function ModelDialog() {
           )}
 
           <div className="flex gap-2 pt-2">
-            {!modelStatus.exists && !modelStatus.downloading && (
+            {!modelStatus.exists && !modelStatus.downloading && sourcesLoaded && sources.length > 0 && (
               <Button onClick={handleDownload} className="flex-1">
                 <Download className="w-4 h-4 mr-2" />
                 开始下载

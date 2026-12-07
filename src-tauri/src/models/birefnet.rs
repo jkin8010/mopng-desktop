@@ -143,13 +143,12 @@ impl MattingModel for BirefnetModel {
         let rgb_img = resized_img.to_rgb8();
         let mut input_data = Vec::with_capacity(mask_size * mask_size * 3);
 
+        let raw = rgb_img.as_raw();
+        let plane = mask_size * mask_size;
         for c in 0..3 {
-            for y in 0..mask_size {
-                for x in 0..mask_size {
-                    let pixel = rgb_img.get_pixel(x as u32, y as u32);
-                    let normalized = (pixel[c] as f32 / 255.0 - self.mean[c]) / self.std[c];
-                    input_data.push(normalized);
-                }
+            let (mean, std) = (self.mean[c], self.std[c]);
+            for i in 0..plane {
+                input_data.push((raw[i * 3 + c] as f32 / 255.0 - mean) / std);
             }
         }
 

@@ -15,6 +15,12 @@ import { Loader2 } from "lucide-react";
 import type { MattingTask, ModelInfo } from "@/types";
 import { generateId } from "@/lib/id";
 
+/** 首次启动的默认模型：BiRefNet v2（DIS5K 通用档）。 */
+const DEFAULT_MODEL_ID = "birefnet-v2";
+
+// React StrictMode runs mount effects twice; loading a 400MB ONNX twice is pure waste.
+let bootstrapStarted = false;
+
 function App() {
   const { tasks, selectedTaskId, addTasks, selectTask, updateTask, dragOver, setDragOver } =
     useStore();
@@ -27,14 +33,16 @@ function App() {
   // 启动时加载模型列表并检查模型
   useEffect(() => {
     const initModels = async () => {
+      if (bootstrapStarted) return;
+      bootstrapStarted = true;
       try {
         // Scan models directory on startup to populate registry descriptors
         const models: ModelInfo[] = await invoke("scan_models");
         setAvailableModels(models);
 
-        const modelId = activeModelId || "birefnet";
+        const modelId = activeModelId || DEFAULT_MODEL_ID;
         if (!activeModelId) {
-          setActiveModelId("birefnet");
+          setActiveModelId(DEFAULT_MODEL_ID);
         }
 
         // 检查当前选中的模型是否存在
@@ -48,8 +56,32 @@ function App() {
             console.warn("模型加载到内存失败:", initErr);
           });
         } else {
-          setModelStatus({ exists: false, downloading: false, state: "notDownloaded" });
-          setModelDialogOpen(true);
+          // 默认模型没下载时，先看列表里有没有别的已装模型，别一启动就停在缺模型的弹窗上
+          let fallback: { id: string; path: string; size: number } | null = null;
+          for (const candidate of models) {
+            if (candidate.id === modelId) continue;
+            try {
+              const probe: { exists: boolean; path: string; size_bytes: number } =
+                await invoke("check_model", { modelId: candidate.id });
+              if (probe.exists) {
+                fallback = { id: candidate.id, path: probe.path, size: probe.size_bytes };
+                break;
+              }
+            } catch {
+              // 单个模型探测失败不影响整体
+            }
+          }
+
+          if (fallback) {
+            setActiveModelId(fallback.id);
+            setModelStatus({ exists: true, path: fallback.path, size: fallback.size, downloading: false, progress: 100, state: "loading" });
+            invoke("init_model", { modelId: fallback.id, modelPath: fallback.path }).catch((initErr) => {
+              console.warn("模型加载到内存失败:", initErr);
+            });
+          } else {
+            setModelStatus({ exists: false, downloading: false, state: "notDownloaded" });
+            setModelDialogOpen(true);
+          }
         }
       } catch (err) {
         console.warn("模型检查失败:", err);
@@ -86,8 +118,10 @@ function App() {
             // Extract error message from state for the error card
             let errMsg = "模型切换失败";
             const state = currentModel.state as any;
-            if (typeof state === "object" && state !== null && typeof state.Error === "string") {
-              errMsg = state.Error;
+            if (typeof state === "object" && state !== null) {
+              // serde camelCase → { error: "…" }; keep the old shape as a fallback
+              const detail = state.error ?? state.Error;
+              if (typeof detail === "string") errMsg = detail;
             }
             store.setModelSwitchingError(errMsg);
           }
@@ -113,15 +147,27 @@ function App() {
     }
   }, []);
 
-  // Handle file drop from OS (tauri://drag-drop)
+  // Handle file drop from OS. Tauri intercepts HTML5 drag events (dragDropEnabled),
+  // so the React onDragOver never fires — the drop hint has to follow Tauri's own
+  // drag-enter / drag-leave events, otherwise the canvas never shows the接收态样式.
   useEffect(() => {
-    const unlisten = listen<{ paths: string[] }>("tauri://drag-drop", (event) => {
-      const paths = event.payload.paths;
-      handleFiles(paths);
+    const unlistenDrop = listen<{ paths: string[] }>("tauri://drag-drop", (event) => {
+      useStore.getState().setDragOver(false);
+      handleFiles(event.payload.paths);
+    });
+    const unlistenEnter = listen("tauri://drag-enter", () => {
+      useStore.getState().setDragOver(true);
+    });
+    const unlistenLeave = listen("tauri://drag-leave", () => {
+      useStore.getState().setDragOver(false);
     });
     return () => {
-      unlisten.then((f) => f());
+      unlistenDrop.then((f) => f());
+      unlistenEnter.then((f) => f());
+      unlistenLeave.then((f) => f());
     };
+    // handleFiles is declared below this effect (and is stable via useCallback);
+    // listing it here would read the binding during render, before it exists.
   }, []);
 
   const handleFiles = useCallback(

@@ -124,27 +124,35 @@ impl MattingModel for RmbgModel {
         }
     }
 
+    /// briaai/RMBG-1.4 ships the ONNX graphs itself, so both mirrors can serve them.
+    /// The fp16 build lives at a different path — the old shared URL silently gave
+    /// the fp32 graph to the fp16 model.
     fn sources(&self) -> Vec<ModelSource> {
+        let file = if self.model_id == "rmbg-fp16" {
+            "onnx/model_fp16.onnx"
+        } else {
+            "onnx/model.onnx"
+        };
         vec![
             ModelSource {
                 id: "modelscope".into(),
                 name: "ModelScope".into(),
                 description: "魔搭社区，国内可直接访问".into(),
-                url: "https://modelscope.cn/models/onnx-community/RMBG-1.4-ONNX/resolve/main/onnx/model.onnx".into(),
+                url: format!("https://modelscope.cn/models/briaai/RMBG-1.4/resolve/main/{}", file),
                 default: true,
-            },
-            ModelSource {
-                id: "huggingface".into(),
-                name: "HuggingFace".into(),
-                description: "海外源，需科学上网".into(),
-                url: "https://huggingface.co/onnx-community/RMBG-1.4-ONNX/resolve/main/onnx/model.onnx".into(),
-                default: false,
             },
             ModelSource {
                 id: "hf-mirror".into(),
                 name: "HF Mirror".into(),
                 description: "HuggingFace 国内镜像".into(),
-                url: "https://hf-mirror.com/onnx-community/RMBG-1.4-ONNX/resolve/main/onnx/model.onnx".into(),
+                url: format!("https://hf-mirror.com/briaai/RMBG-1.4/resolve/main/{}", file),
+                default: false,
+            },
+            ModelSource {
+                id: "huggingface".into(),
+                name: "HuggingFace".into(),
+                description: "海外源，需科学上网".into(),
+                url: format!("https://huggingface.co/briaai/RMBG-1.4/resolve/main/{}", file),
                 default: false,
             },
         ]
@@ -188,14 +196,12 @@ impl MattingModel for RmbgModel {
         let rgb_img = resized_img.to_rgb8();
         let mut input_data = Vec::with_capacity(mask_size * mask_size * 3);
 
+        let raw = rgb_img.as_raw();
+        let plane = mask_size * mask_size;
         for c in 0..3 {
-            for y in 0..mask_size {
-                for x in 0..mask_size {
-                    let pixel = rgb_img.get_pixel(x as u32, y as u32);
-                    let normalized =
-                        (pixel[c] as f32 / 255.0 - self.mean[c]) / self.std[c];
-                    input_data.push(normalized);
-                }
+            let (mean, std) = (self.mean[c], self.std[c]);
+            for i in 0..plane {
+                input_data.push((raw[i * 3 + c] as f32 / 255.0 - mean) / std);
             }
         }
 

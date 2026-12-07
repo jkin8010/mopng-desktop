@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
+use crate::models::registry::{self, DESCRIPTORS};
+
 /// Download the descriptor.json for a model from the same base URL as the ONNX file.
 /// Non-fatal: failure to download descriptor.json does not fail the model download.
 async fn download_descriptor_json(
@@ -109,6 +111,7 @@ pub fn check_model(app: AppHandle, model_id: Option<String>) -> Result<ModelInfo
         .unwrap_or_else(|| format!("{}.onnx", id));
     let path = model_dir.join(&filename);
     let exists = path.exists();
+    log::info!("check_model: id={} filename={} exists={}", id, filename, exists);
     let size = if exists {
         fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
     } else {
@@ -168,6 +171,15 @@ async fn download_model_with_fallback(app: AppHandle, model_id: &str) -> Result<
                 // Try to download descriptor.json (non-fatal)
                 if let Err(e) = download_descriptor_json(&source.url, &model_dir, model_id).await {
                     log::warn!("descriptor.json download failed (non-fatal): {}", e);
+                }
+
+                // Refresh DESCRIPTORS from filesystem so newly downloaded
+                // descriptor.json is picked up (fixes model selector not appearing)
+                {
+                    let mut lock = DESCRIPTORS.write().map_err(|e| format!("DESCRIPTORS lock: {}", e))?;
+                    *lock = registry::load_descriptors(&model_dir);
+                    let count = lock.len();
+                    log::info!("Refreshed DESCRIPTORS after download: {} model(s) found", count);
                 }
 
                 let final_size = tokio::fs::metadata(&model_path).await.map(|m| m.len()).unwrap_or(0);

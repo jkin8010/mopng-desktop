@@ -41,6 +41,10 @@ coverage/
 .env.local
 .env.*.local
 
+# Python caches (scripts/ 下的导出脚本)
+__pycache__/
+*.pyc
+
 # Temporary files
 *.tmp
 *.bak
@@ -51,6 +55,10 @@ coverage/
 .LSOverride
 Icon
 ._*
+
+# Local model artifacts (412MB BEN3 ONNX export lives here, never committed)
+/models/
+/.ben3-export/
 
 # oh-my-claude-code
 .omc/

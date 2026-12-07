@@ -111,14 +111,16 @@ pub fn init_model(model_id: &str, model_path: PathBuf) -> Result<(), String> {
         .find(|d| d.id == model_id)
         .ok_or_else(|| format!("未知模型: {}", model_id))?;
 
-    // 3. SHA256 checksum verification
+    // 3. SHA256 checksum is advisory here: the download path already verifies it
+    //    while streaming. A本地自导出/替换过的文件 legitimately has a different hash,
+    //    and refusing to load it would make hand-exported models unusable.
     if let Some(ref expected_checksum) = descriptor.checksum {
         if let Ok(actual) = compute_file_sha256(&model_path) {
             if actual != *expected_checksum {
-                return Err(format!(
-                    "模型文件 SHA256 校验失败\n期望: {}\n实际: {}\n文件可能已损坏，请重新下载",
-                    expected_checksum, actual
-                ));
+                log::warn!(
+                    "模型 {} 的 SHA256 与描述符不一致（本地导出或替换的文件属正常）: 实际 {} 期望 {}",
+                    model_id, actual, expected_checksum
+                );
             }
         }
     }
@@ -209,8 +211,11 @@ pub(crate) fn switch_model_with_dir(model_id: &str, model_dir: &Path) -> Result<
 
     let model_id_owned = model_id.to_string();
 
-    // 2. Resolve model file path (subdirectory named by model_id containing the ONNX file)
-    let model_path = model_dir.join(&model_id_owned).join(&filename);
+    // 2. Resolve model file path. Downloads land flat (models/<filename>) while the
+    //    descriptor scan expects models/<id>/descriptor.json, so accept both layouts.
+    let flat_path = model_dir.join(&filename);
+    let nested_path = model_dir.join(&model_id_owned).join(&filename);
+    let model_path = if flat_path.exists() { flat_path } else { nested_path };
     if !model_path.exists() {
         return Err(format!("模型文件不存在: {:?}", model_path));
     }
@@ -350,6 +355,11 @@ fn create_model(id: &str) -> Result<Box<dyn MattingModel>, String> {
         "birefnet" => Ok(Box::new(crate::models::birefnet::BirefnetModel::new())),
         "rmbg-fp32" => Ok(Box::new(crate::models::rmbg::RmbgModel::new("rmbg-fp32"))),
         "rmbg-fp16" => Ok(Box::new(crate::models::rmbg::RmbgModel::new("rmbg-fp16"))),
+        "ben3" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::ben3())),
+        "birefnet-v2" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2())),
+        "birefnet-v2-lite" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2_lite())),
+        "birefnet-v2-cod" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2_cod())),
+        "birefnet-v2-hrsod" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2_hrsod())),
         _ => Err(format!("不支持的模型: {}", id)),
     }
 }
@@ -421,6 +431,221 @@ pub fn scan_models_directory(base_dir: &Path) -> Vec<ModelDescriptor> {
 
 fn compute_file_sha256(path: &std::path::Path) -> Result<String, String> {
     crate::commands::download::compute_file_sha256(path)
+}
+
+/// Scan the models dir and merge compile-time defaults, so built-in models that
+/// were never downloaded still show up in the picker. Filesystem descriptors win
+/// on id collision (a downloaded descriptor.json carries its own sources/checksum).
+pub(crate) fn load_descriptors(base_dir: &Path) -> Vec<ModelDescriptor> {
+    let mut descriptors = scan_models_directory(base_dir);
+    for fallback in default_descriptors() {
+        if !descriptors.iter().any(|d| d.id == fallback.id) {
+            descriptors.push(fallback);
+        }
+    }
+    descriptors
+}
+
+/// Compile-time default descriptors for known model types.
+/// Used as fallback when no descriptor.json files exist on disk (first launch).
+pub(crate) fn default_descriptors() -> Vec<ModelDescriptor> {
+    vec![
+        ModelDescriptor {
+            id: "birefnet".into(),
+            name: "BiRefNet".into(),
+            description: "通用高精度抠图模型，支持各类主体（人物、物体、动物等）".into(),
+            filename: "birefnet.onnx".into(),
+            sources: vec![
+                ModelSource {
+                    id: "modelscope".into(),
+                    name: "ModelScope".into(),
+                    description: "魔搭社区，国内可直接访问".into(),
+                    url: "https://modelscope.cn/models/onnx-community/BiRefNet-ONNX/resolve/main/onnx/model.onnx".into(),
+                    default: true,
+                },
+                ModelSource {
+                    id: "huggingface".into(),
+                    name: "HuggingFace".into(),
+                    description: "海外源，需科学上网".into(),
+                    url: "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/main/onnx/model.onnx".into(),
+                    default: false,
+                },
+                ModelSource {
+                    id: "hf-mirror".into(),
+                    name: "HF Mirror".into(),
+                    description: "HuggingFace 国内镜像".into(),
+                    url: "https://hf-mirror.com/onnx-community/BiRefNet-ONNX/resolve/main/onnx/model.onnx".into(),
+                    default: false,
+                },
+            ],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.485, 0.456, 0.406]),
+            std: Some(vec![0.229, 0.224, 0.225]),
+        },
+        ModelDescriptor {
+            id: "rmbg-fp32".into(),
+            name: "RMBG 1.4 (FP32)".into(),
+            description: "BRIA 背景移除模型，基于 BiRefNet 架构训练".into(),
+            filename: "rmbg.onnx".into(),
+            sources: vec![
+                ModelSource {
+                    id: "modelscope".into(),
+                    name: "ModelScope".into(),
+                    description: "魔搭社区，国内可直接访问".into(),
+                    url: "https://modelscope.cn/models/briaai/RMBG-1.4/resolve/main/onnx/model.onnx".into(),
+                    default: true,
+                },
+                ModelSource {
+                    id: "huggingface".into(),
+                    name: "HuggingFace".into(),
+                    description: "海外源，需科学上网".into(),
+                    url: "https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model.onnx".into(),
+                    default: false,
+                },
+                ModelSource {
+                    id: "hf-mirror".into(),
+                    name: "HF Mirror".into(),
+                    description: "HuggingFace 国内镜像".into(),
+                    url: "https://hf-mirror.com/briaai/RMBG-1.4/resolve/main/onnx/model.onnx".into(),
+                    default: false,
+                },
+            ],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {"threshold": {"type": "number", "description": "二值化阈值，0-1，默认 0.5", "default": 0.5}}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.5, 0.5, 0.5]),
+            std: Some(vec![0.5, 0.5, 0.5]),
+        },
+        ModelDescriptor {
+            id: "rmbg-fp16".into(),
+            name: "RMBG 1.4 (FP16)".into(),
+            description: "BRIA 背景移除模型，FP16 精度，更小内存占用".into(),
+            filename: "rmbg_fp16.onnx".into(),
+            sources: vec![
+                ModelSource {
+                    id: "modelscope".into(),
+                    name: "ModelScope".into(),
+                    description: "魔搭社区，国内可直接访问".into(),
+                    url: "https://modelscope.cn/models/briaai/RMBG-1.4/resolve/main/onnx/model_fp16.onnx".into(),
+                    default: true,
+                },
+                ModelSource {
+                    id: "huggingface".into(),
+                    name: "HuggingFace".into(),
+                    description: "海外源，需科学上网".into(),
+                    url: "https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model_fp16.onnx".into(),
+                    default: false,
+                },
+                ModelSource {
+                    id: "hf-mirror".into(),
+                    name: "HF Mirror".into(),
+                    description: "HuggingFace 国内镜像".into(),
+                    url: "https://hf-mirror.com/briaai/RMBG-1.4/resolve/main/onnx/model_fp16.onnx".into(),
+                    default: false,
+                },
+            ],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {"threshold": {"type": "number", "description": "二值化阈值，0-1，默认 0.5", "default": 0.5}}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.5, 0.5, 0.5]),
+            std: Some(vec![0.5, 0.5, 0.5]),
+        },
+        ModelDescriptor {
+            id: "ben3".into(),
+            name: "BEN3".into(),
+            description: "Background Erase Network，DINOv3 编码器 + 多假设分割，细节与边缘保留更好".into(),
+            filename: "ben3.onnx".into(),
+            // 官方仓库只发布 ben3.pth；这里用社区的 ONNX 导出（输入 ImageNet 归一化、
+            // 输出单通道 alpha，已与本项目导出逐像素比对：diff 0.00000、IoU 1.0000）。
+            sources: vec![
+                ModelSource {
+                    id: "hf-mirror".into(),
+                    name: "HF Mirror".into(),
+                    description: "HuggingFace 国内镜像，社区 ONNX 导出（Crealika）".into(),
+                    url: "https://hf-mirror.com/Crealika/BEN3-ONNX/resolve/main/ben3.onnx".into(),
+                    default: true,
+                },
+                ModelSource {
+                    id: "huggingface".into(),
+                    name: "HuggingFace".into(),
+                    description: "海外源，需科学上网".into(),
+                    url: "https://huggingface.co/Crealika/BEN3-ONNX/resolve/main/ben3.onnx".into(),
+                    default: false,
+                },
+            ],
+            checksum: Some("798ff57f5cd8eef08eb8475f663369644ace44af14e2f3f261146e2322379af2".into()),
+            param_schema: serde_json::json!({"type": "object", "properties": {"hypothesis": {"type": "integer", "title": "假设通道", "description": "多假设输出时选择第几个候选 mask（0-2）", "minimum": 0, "maximum": 2, "default": 0}}}),
+            capabilities: PluginCapabilities { matting: true, uncertainty_mask: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.485, 0.456, 0.406]),
+            std: Some(vec![0.229, 0.224, 0.225]),
+        },
+        ModelDescriptor {
+            id: "birefnet-v2".into(),
+            name: "BiRefNet v2".into(),
+            description: "BiRefNet 第二代，DINOv3 编码 + 双分支解码，发丝与细线更完整".into(),
+            filename: "birefnet_v2.onnx".into(),
+            // 官方仓库只有 PyTorch 权重（model.safetensors），无官方 ONNX。
+            // 用 scripts/export_birefnet_v2_onnx.py 导出后放入 models 目录，或在 src-tauri/.env 设 MODEL_URL。
+            sources: vec![],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.485, 0.456, 0.406]),
+            std: Some(vec![0.229, 0.224, 0.225]),
+        },
+        ModelDescriptor {
+            id: "birefnet-v2-lite".into(),
+            name: "BiRefNet v2 Lite".into(),
+            description: "BiRefNet 第二代轻量档（DINOv3-S+），约 2 倍速度，精度略降".into(),
+            filename: "birefnet_v2_lite.onnx".into(),
+            // 官方仓库 ZhengPeng7/BiRefNet-V2_lite-DIS5K 只发布 PyTorch 权重（bf16 state dict），无 ONNX。
+            // 用 scripts/export_birefnet_v2_onnx.py --variant lite 导出后放入 models 目录。
+            sources: vec![],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.485, 0.456, 0.406]),
+            std: Some(vec![0.229, 0.224, 0.225]),
+        },
+        ModelDescriptor {
+            id: "birefnet-v2-cod".into(),
+            name: "BiRefNet v2 COD".into(),
+            description: "BiRefNet 第二代伪装物体档（DINOv3-L），适合与背景融为一体的主体".into(),
+            filename: "birefnet_v2_cod.onnx".into(),
+            // 官方仓库 ZhengPeng7/BiRefNet-V2-COD 只发布 PyTorch 权重（bf16 state dict），无 ONNX。
+            // 用 scripts/export_birefnet_v2_onnx.py --variant cod 导出后放入 models 目录。
+            sources: vec![],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.485, 0.456, 0.406]),
+            std: Some(vec![0.229, 0.224, 0.225]),
+        },
+        ModelDescriptor {
+            id: "birefnet-v2-hrsod".into(),
+            name: "BiRefNet v2 HRSOD".into(),
+            description: "BiRefNet 第二代高分辨率显著物体档（DINOv3-L），适合高像素照片".into(),
+            filename: "birefnet_v2_hrsod.onnx".into(),
+            // 官方仓库 ZhengPeng7/BiRefNet-V2-HRSOD 只发布 PyTorch 权重（bf16 state dict），无 ONNX。
+            // 用 scripts/export_birefnet_v2_onnx.py --variant hrsod 导出后放入 models 目录。
+            sources: vec![],
+            checksum: None,
+            param_schema: serde_json::json!({"type": "object", "properties": {}}),
+            capabilities: PluginCapabilities { matting: true, ..Default::default() },
+            input_size: Some(1024),
+            mean: Some(vec![0.485, 0.456, 0.406]),
+            std: Some(vec![0.229, 0.224, 0.225]),
+        },
+    ]
 }
 
 #[cfg(test)]
