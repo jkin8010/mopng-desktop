@@ -169,7 +169,9 @@ jobs:
           Copy-Item 'ortnuget\runtimes\win-x64\native\onnxruntime.dll' ortsdk\lib\ -Force
           Copy-Item 'ortnuget\runtimes\win-x64\native\onnxruntime.lib' ortsdk\lib\ -Force
           Copy-Item 'ortnuget\build\native\include\*.h' ortsdk\include\ -Force
-          "ORT_LIB_LOCATION=$((Get-Location).Path)\ortsdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # ort-sys 的 dynamic 分支把 ORT_LIB_LOCATION 直接当 link-search 目录，
+          # 所以必须指向真正放 onnxruntime.lib 的那一层（ortsdk\lib）。
+          "ORT_LIB_LOCATION=$((Get-Location).Path)\ortsdk\lib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ORT_PREFER_DYNAMIC_LINK=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Copy-Item 'ortnuget\runtimes\win-x64\native\onnxruntime.dll' -Destination 'src-tauri\onnxruntime.dll' -Force
           $confPath = 'src-tauri\tauri.conf.json'
@@ -207,12 +209,6 @@ jobs:
 
           echo "Signing identity configured:"
           security find-identity -v -p basic "$KEYCHAIN_FILE"
-
-      - name: Set ORT env vars (cache hit)
-        if: matrix.name == 'macOS-Intel' && steps.ort-cache.outputs.cache-hit == 'true'
-        run: |
-          echo "ORT_LIB_LOCATION=$(pwd)/onnxruntime-osx-universal2-1.18.1/lib" >> $GITHUB_ENV
-          echo "ORT_PREFER_DYNAMIC_LINK=1" >> $GITHUB_ENV
 
       # 注意：不使用 rust-cache，避免与 tauri-action 冲突
       # tauri-action 会自动处理 Rust 依赖缓存
