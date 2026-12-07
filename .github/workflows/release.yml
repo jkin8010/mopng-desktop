@@ -151,6 +151,35 @@ jobs:
           echo "::error::no usable ONNX Runtime package for macOS Intel"
           exit 1
 
+      # Windows：ort-sys 2.0-rc.12 的 copy_dylibs 在 runner 上会 panic（fs::copy ENOENT），
+      # 用 ORT_LIB_LOCATION + ORT_PREFER_DYNAMIC_LINK=1 让 build script 直接返回、跳过该步骤。
+      # 同时把 onnxruntime.dll 放进 src-tauri 并临时挂到 bundle.resources，随安装包一起分发。
+      - name: Provision ONNX Runtime (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $found = $null
+          foreach ($ver in @('1.24.3','1.24.2','1.24.1','1.24.0','1.23.2')) {
+            $name = "onnxruntime-win-x64-$ver"
+            $url = "https://github.com/microsoft/onnxruntime/releases/download/v$ver/$name.zip"
+            try {
+              Invoke-WebRequest -Uri $url -OutFile ort.zip -UseBasicParsing
+              $found = $name
+              break
+            } catch { Write-Host "miss: $url" }
+          }
+          if (-not $found) { throw 'no ONNX Runtime package for Windows' }
+          Expand-Archive -Path ort.zip -DestinationPath . -Force
+          "ORT_LIB_LOCATION=$((Get-Location).Path)\$found\lib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ORT_PREFER_DYNAMIC_LINK=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Copy-Item "$found\lib\onnxruntime.dll" -Destination 'src-tauri\onnxruntime.dll' -Force
+          $confPath = 'src-tauri\tauri.conf.json'
+          $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+          $conf.bundle.resources = @('resources/models/*/descriptor.json', 'onnxruntime.dll')
+          $conf | ConvertTo-Json -Depth 32 | Set-Content $confPath -Encoding utf8
+          Write-Host "using $found"
+
       # macOS 代码签名：导入 Developer ID 证书
       - name: Setup macOS code signing
         if: matrix.platform == 'macos-latest'

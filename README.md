@@ -5,7 +5,7 @@
 
 基于 **Tauri + React + BiRefNet** 的本地 AI 抠图客户端，所有图片处理均在本地完成，无需上传云端，保护您的隐私与数据安全。
 
-[![Version](https://img.shields.io/badge/version-0.5.1-blue)](https://github.com/jkin8010/mopng-desktop)
+[![Version](https://img.shields.io/badge/version-0.5.2-blue)](https://github.com/jkin8010/mopng-desktop)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
@@ -250,7 +250,8 @@ mopng-desktop/
 | v0.3.0 | 批量背景替换、尺寸模板 | ✅ 已发布 |
 | v0.4.0 | 插件系统、自定义模型 | ✅ 已发布 |
 | v0.5.0 | BEN3、BiRefNet v2 四档、默认模型升级为 BiRefNet v2、模型源修复 | ✅ 已发布 |
-| v0.5.1 | macOS Intel 的 ONNX Runtime 供给修正 | ✅ 当前 |
+| v0.5.1 | macOS Intel 的 ONNX Runtime 供给修正 | ✅ 已发布 |
+| v0.5.2 | Windows 安装包打包（ONNX Runtime 供给 + dll 随包分发） | ✅ 当前 |
 | v1.0.0 | 稳定版、多语言、自动更新 | 📋 |
 
 ---
