@@ -102,8 +102,52 @@ export interface ModelStatus {
   bytesDownloaded: number;
   totalBytes: number;
   speed: number;
+  state: "notDownloaded" | "loading" | "loaded" | "error";
   error?: string;
 }
+
+export interface ModelSource {
+  id: string;
+  name: string;
+  description: string;
+  url: string;
+  default: boolean;
+}
+
+export interface SourceError {
+  source_id: string;
+  source_name: string;
+  error_type: string;
+  detail: string;
+}
+
+export interface DownloadErrorResponse {
+  message: string;
+  source_errors: SourceError[];
+  model_filename: string;
+}
+
+export interface PluginCapabilities {
+  matting: boolean;
+  backgroundReplace: boolean;
+  edgeRefinement: boolean;
+  uncertaintyMask: boolean;
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  description: string;
+  state: "notDownloaded" | "loading" | "loaded" | "error";
+  checksum?: string;
+  filename: string;
+  sources: ModelSource[];
+  paramSchema?: Record<string, unknown>;
+  capabilities?: PluginCapabilities;
+}
+
+/** Per-model parameter values keyed by parameter name (e.g., { threshold: 0.5 }) */
+export type ModelParams = Record<string, unknown>;
 
 export const DEFAULT_SETTINGS: MattingSettings = {
   mode: "foreground",

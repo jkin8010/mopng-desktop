@@ -12,35 +12,76 @@ import { ModelDialog } from "@/components/ModelDialog";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { BatchProgress } from "@/components/BatchProgress";
 import { Loader2 } from "lucide-react";
-import type { MattingTask } from "@/types";
+import type { MattingTask, ModelInfo } from "@/types";
 import { generateId } from "@/lib/id";
+
+/** 首次启动的默认模型：BiRefNet v2（DIS5K 通用档）。 */
+const DEFAULT_MODEL_ID = "birefnet-v2";
+
+// React StrictMode runs mount effects twice; loading a 400MB ONNX twice is pure waste.
+let bootstrapStarted = false;
 
 function App() {
   const { tasks, selectedTaskId, addTasks, selectTask, updateTask, dragOver, setDragOver } =
     useStore();
-  const { modelStatus, setModelStatus, setModelDialogOpen } = useStore();
+  const { modelStatus, setModelStatus, setModelDialogOpen, availableModels, activeModelId, setAvailableModels, setActiveModelId } = useStore();
   const [initialized, setInitialized] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
 
-  // 启动时检查模型
+  // 启动时加载模型列表并检查模型
   useEffect(() => {
-    const checkModel = async () => {
+    const initModels = async () => {
+      if (bootstrapStarted) return;
+      bootstrapStarted = true;
       try {
-        const info: { exists: boolean; path: string; size_bytes: number } = await invoke("check_model", {});
-        if (info.exists) {
-          setModelStatus({ exists: true, path: info.path, size: info.size_bytes, downloading: false, progress: 100 });
+        // Scan models directory on startup to populate registry descriptors
+        const models: ModelInfo[] = await invoke("scan_models");
+        setAvailableModels(models);
 
-          // 自动将模型加载到内存
-          try {
-            await invoke("init_model", { modelPath: info.path, provider: "coreml" });
-          } catch (initErr) {
+        const modelId = activeModelId || DEFAULT_MODEL_ID;
+        if (!activeModelId) {
+          setActiveModelId(DEFAULT_MODEL_ID);
+        }
+
+        // 检查当前选中的模型是否存在
+        const info: { exists: boolean; path: string; size_bytes: number } = await invoke("check_model", { modelId });
+        if (info.exists) {
+          // 设置初始状态为 loading — 轮询会检测 loaded 状态
+          setModelStatus({ exists: true, path: info.path, size: info.size_bytes, downloading: false, progress: 100, state: "loading" });
+
+          // 非阻塞加载模型到内存（fire-and-forget）
+          invoke("init_model", { modelId, modelPath: info.path }).catch((initErr) => {
             console.warn("模型加载到内存失败:", initErr);
-          }
+          });
         } else {
-          setModelStatus({ exists: false, downloading: false });
-          setModelDialogOpen(true);
+          // 默认模型没下载时，先看列表里有没有别的已装模型，别一启动就停在缺模型的弹窗上
+          let fallback: { id: string; path: string; size: number } | null = null;
+          for (const candidate of models) {
+            if (candidate.id === modelId) continue;
+            try {
+              const probe: { exists: boolean; path: string; size_bytes: number } =
+                await invoke("check_model", { modelId: candidate.id });
+              if (probe.exists) {
+                fallback = { id: candidate.id, path: probe.path, size: probe.size_bytes };
+                break;
+              }
+            } catch {
+              // 单个模型探测失败不影响整体
+            }
+          }
+
+          if (fallback) {
+            setActiveModelId(fallback.id);
+            setModelStatus({ exists: true, path: fallback.path, size: fallback.size, downloading: false, progress: 100, state: "loading" });
+            invoke("init_model", { modelId: fallback.id, modelPath: fallback.path }).catch((initErr) => {
+              console.warn("模型加载到内存失败:", initErr);
+            });
+          } else {
+            setModelStatus({ exists: false, downloading: false, state: "notDownloaded" });
+            setModelDialogOpen(true);
+          }
         }
       } catch (err) {
         console.warn("模型检查失败:", err);
@@ -49,8 +90,50 @@ function App() {
         setInitialized(true);
       }
     };
-    checkModel();
+    initModels();
   }, []);
+
+  // 轮询 list_models() 监控模型异步加载状态及模型切换完成
+  useEffect(() => {
+    const pollInterval = setInterval(async () => {
+      try {
+        const models: ModelInfo[] = await invoke("list_models");
+        setAvailableModels(models);
+        const currentModel = models.find((m) => m.id === activeModelId);
+        if (currentModel?.state === "loaded") {
+          setModelStatus({ exists: true, downloading: false, progress: 100, state: "loaded" });
+          const store = useStore.getState();
+          if (store.modelDialogOpen) {
+            setModelDialogOpen(false);
+          }
+          // Clear switching state on successful load
+          if (store.modelSwitching) {
+            store.setModelSwitching(false);
+          }
+        } else if (currentModel?.state === "error") {
+          console.warn("模型加载失败:", currentModel);
+          const store = useStore.getState();
+          if (store.modelSwitching) {
+            store.setModelSwitching(false);
+            // Extract error message from state for the error card
+            let errMsg = "模型切换失败";
+            const state = currentModel.state as any;
+            if (typeof state === "object" && state !== null) {
+              // serde camelCase → { error: "…" }; keep the old shape as a fallback
+              const detail = state.error ?? state.Error;
+              if (typeof detail === "string") errMsg = detail;
+            }
+            store.setModelSwitchingError(errMsg);
+          }
+        } else if (currentModel?.state === "loading") {
+          // modelSwitching remains true — set by ControlPanel on selector change
+        }
+      } catch {
+        // 轮询失败静默处理
+      }
+    }, 500);
+    return () => clearInterval(pollInterval);
+  }, [activeModelId]);
 
   // 将本地文件路径转换为 Tauri asset URL
   const toAssetUrl = useCallback((path: string): string => {
@@ -64,15 +147,27 @@ function App() {
     }
   }, []);
 
-  // Handle file drop from OS (tauri://drag-drop)
+  // Handle file drop from OS. Tauri intercepts HTML5 drag events (dragDropEnabled),
+  // so the React onDragOver never fires — the drop hint has to follow Tauri's own
+  // drag-enter / drag-leave events, otherwise the canvas never shows the接收态样式.
   useEffect(() => {
-    const unlisten = listen<{ paths: string[] }>("tauri://drag-drop", (event) => {
-      const paths = event.payload.paths;
-      handleFiles(paths);
+    const unlistenDrop = listen<{ paths: string[] }>("tauri://drag-drop", (event) => {
+      useStore.getState().setDragOver(false);
+      handleFiles(event.payload.paths);
+    });
+    const unlistenEnter = listen("tauri://drag-enter", () => {
+      useStore.getState().setDragOver(true);
+    });
+    const unlistenLeave = listen("tauri://drag-leave", () => {
+      useStore.getState().setDragOver(false);
     });
     return () => {
-      unlisten.then((f) => f());
+      unlistenDrop.then((f) => f());
+      unlistenEnter.then((f) => f());
+      unlistenLeave.then((f) => f());
     };
+    // handleFiles is declared below this effect (and is stable via useCallback);
+    // listing it here would read the binding during render, before it exists.
   }, []);
 
   const handleFiles = useCallback(

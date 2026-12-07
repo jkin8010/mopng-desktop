@@ -18,6 +18,7 @@ import { GradientAnglePicker, angleToCoords, coordsToAngle } from "@/components/
 import { Switch } from "@/components/ui/switch";
 import { ScrubInput } from "@/components/ui/scrub-input";
 import { SIZE_TEMPLATES, deriveTemplateId } from "@/types";
+import { ModelParamSection } from "@/components/ModelParamSection";
 import type { MattingMode, OutputFormat, BgType, SizeTemplateId } from "@/types";
 
 interface ControlPanelProps {
@@ -30,14 +31,22 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
     selectedTaskId,
     currentSettings,
     isProcessing,
+    availableModels,
+    activeModelId,
+    modelSwitching,
     updateSettings,
     updateTask,
     updateTaskResult,
     selectTask,
+    setActiveModelId,
+    setModelSwitching,
     setProcessing,
   } = useStore();
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId);
+  const activeModelInfo = availableModels.find((m) => m.id === activeModelId);
+  const modelNotReady = activeModelInfo?.state !== "loaded";
+  const modelIsLoading = activeModelInfo?.state === "loading";
 
   const handleModeChange = (value: string) => {
     updateSettings({ mode: value as MattingMode });
@@ -163,6 +172,18 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
     return 0;
   })();
 
+  const handleModelChange = useCallback(async (newModelId: string) => {
+    useStore.getState().setModelSwitchingError(null);
+    setActiveModelId(newModelId);
+    useStore.getState().setModelSwitching(true);
+    try {
+      await invoke("switch_model", { modelId: newModelId });
+    } catch (err) {
+      console.error("模型切换失败:", err);
+      useStore.getState().setModelSwitching(false);
+    }
+  }, [setActiveModelId]);
+
   const handleProcess = useCallback(async () => {
     if (!selectedTask) return;
 
@@ -174,6 +195,7 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
     setProcessing(true);
 
     try {
+      const store = useStore.getState();
       const result = await invoke<{
         outputPath: string;
         width: number;
@@ -186,6 +208,7 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
         params: {
           filePath: selectedTask.filePath,
           settings: currentSettings,
+          modelParams: store.modelParams ?? {},
         },
       });
 
@@ -251,7 +274,9 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
   const handleExport = useCallback(async () => {
     if (!selectedTask?.result?.outputPath) return;
     const state = useStore.getState();
-    const isTransparent = state.currentSettings.bgType === "transparent";
+    const bgType = state.currentSettings.bgType;
+    const isTransparent = bgType === "transparent";
+    const isGradient = bgType === "gradient";
     const exportFn = state.konvaExportFn;
 
     console.log("[export] bgType=", state.currentSettings.bgType, "exportFn=", !!exportFn);
@@ -263,7 +288,31 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
           sourcePath: selectedTask.result.outputPath,
         });
         console.log("[export] export_image_dialog result:", result);
+      } else if (isGradient && exportFn) {
+        console.log("[export] gradient bg: using Konva export path");
+        const ext = state.currentSettings.outputFormat;
+        const suggestedName = selectedTask.fileName.replace(/\.[^.]+$/, "") + "_matting." + ext;
+        const mimeType = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
+        const quality = ext === "png" ? undefined : 95;
+        let dataUrl: string;
+        try {
+          dataUrl = exportFn(mimeType, quality) || "";
+        } catch (fnErr) {
+          console.error("[export] Konva exportFn threw:", fnErr);
+          return;
+        }
+        console.log("[export] gradient dataUrl length:", dataUrl.length);
+        if (!dataUrl) {
+          console.warn("[export] empty dataUrl from Konva export (gradient)");
+          return;
+        }
+        const result = await invoke<string>("save_data_url", {
+          dataUrl,
+          suggestedName,
+        });
+        console.log("[export] gradient saved to:", result);
       } else {
+        // Non-gradient, non-transparent: existing Konva export path
         const ext = state.currentSettings.outputFormat;
         const suggestedName = selectedTask.fileName.replace(/\.[^.]+$/, "") + "_matting." + ext;
         const mimeType = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
@@ -305,6 +354,31 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
         </div>
 
         <div className="p-4 space-y-5">
+          {/* Model Selector — always visible per UI-SPEC */}
+          {availableModels.length > 0 && (
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">AI 模型</label>
+              <Select value={activeModelId} onValueChange={handleModelChange}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableModels.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.name}
+                      {m.state === "notDownloaded" && <span className="ml-2 text-xs text-muted-foreground">(未下载)</span>}
+                      {m.state === "loading" && <span className="ml-2 text-xs text-muted-foreground">(加载中...)</span>}
+                      {m.state === "error" && <span className="ml-2 text-xs text-destructive">(加载失败)</span>}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {/* Model Parameters (auto-generated from param_schema) */}
+          <ModelParamSection />
+
           {/* Mode */}
           <div className="space-y-2">
             <label className="text-xs font-medium text-muted-foreground">抠图模式</label>
@@ -549,10 +623,16 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
             <Button
               className="w-full"
               onClick={handleProcess}
-              disabled={!selectedTask || isProcessing || selectedTask.status === "processing"}
+              disabled={!selectedTask || isProcessing || selectedTask.status === "processing" || modelNotReady}
             >
               <Play className="w-4 h-4 mr-2" />
-              {selectedTask?.status === "processing" ? "处理中..." : "开始抠图"}
+              {(() => {
+                if (isProcessing || selectedTask?.status === "processing") return "处理中...";
+                if (modelIsLoading) return "模型加载中...";
+                if (activeModelInfo?.state === "notDownloaded") return "请先下载模型";
+                if (activeModelInfo?.state === "error") return "模型加载失败";
+                return "开始抠图";
+              })()}
             </Button>
 
             <Button

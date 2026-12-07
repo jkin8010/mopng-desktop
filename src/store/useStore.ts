@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { MattingTask, MattingSettings, AppSettings, ModelStatus } from "@/types";
+import type { MattingTask, MattingSettings, AppSettings, ModelStatus, ModelInfo, ModelParams } from "@/types";
 import { DEFAULT_APP_SETTINGS } from "@/types";
 
 interface AppState {
@@ -14,6 +14,11 @@ interface AppState {
   modelStatus: ModelStatus;
   modelDialogOpen: boolean;
   konvaExportFn: ((mimeType?: string, quality?: number) => string | null) | null;
+  availableModels: ModelInfo[];
+  activeModelId: string;
+  modelParams: ModelParams;
+  modelSwitching: boolean;
+  modelSwitchingError: string | null;
 
   // Actions
   addTasks: (tasks: MattingTask[]) => void;
@@ -31,6 +36,11 @@ interface AppState {
   setModelStatus: (status: Partial<ModelStatus>) => void;
   setModelDialogOpen: (open: boolean) => void;
   setKonvaExportFn: (fn: ((mimeType?: string, quality?: number) => string | null) | null) => void;
+  setAvailableModels: (models: ModelInfo[]) => void;
+  setActiveModelId: (id: string) => void;
+  setModelParams: (params: ModelParams) => void;
+  setModelSwitching: (switching: boolean) => void;
+  setModelSwitchingError: (error: string | null) => void;
 }
 
 export const useStore = create<AppState>()(
@@ -52,9 +62,15 @@ export const useStore = create<AppState>()(
         bytesDownloaded: 0,
         totalBytes: 0,
         speed: 0,
+        state: "notDownloaded" as const,
       },
       modelDialogOpen: false,
       konvaExportFn: null,
+      availableModels: [],
+      activeModelId: "birefnet-v2",
+      modelParams: {},
+      modelSwitching: false,
+      modelSwitchingError: null,
 
       addTasks: (newTasks) =>
         set((state) => {
@@ -130,12 +146,36 @@ export const useStore = create<AppState>()(
       setModelDialogOpen: (open) => set({ modelDialogOpen: open }),
 
       setKonvaExportFn: (fn) => set({ konvaExportFn: fn }),
+
+      setAvailableModels: (models) => set({ availableModels: models }),
+
+      setActiveModelId: (id) => set({ activeModelId: id }),
+
+      setModelParams: (params) => set({ modelParams: params }),
+
+      setModelSwitching: (switching) => set({ modelSwitching: switching }),
+
+      setModelSwitchingError: (error) => set({ modelSwitchingError: error }),
     }),
     {
       name: "mopng-desktop-store",
+      // v2: the default model moved from BiRefNet v1 to BiRefNet v2. Bumped twice on
+      // purpose — the first attempt shipped version:1, which persist had already
+      // stamped onto existing records while the move itself was skipped.
+      version: 2,
+      migrate: (persisted: any, version: number) => {
+        // Records written before the version field existed arrive as undefined here;
+        // "undefined < n" is false, so normalise before comparing.
+        if ((version ?? 0) < 2 && persisted?.activeModelId === "birefnet") {
+          persisted.activeModelId = "birefnet-v2";
+        }
+        return persisted;
+      },
       partialize: (state) => ({
         appSettings: state.appSettings,
         currentSettings: state.currentSettings,
+        activeModelId: state.activeModelId,
+        modelParams: state.modelParams,
       }),
     }
   )

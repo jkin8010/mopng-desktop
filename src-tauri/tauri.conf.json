@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MoPNG Desktop",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "identifier": "cn.mopng.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -45,7 +45,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": [],
+    "resources": [
+      "resources/models/*/descriptor.json"
+    ],
     "macOS": {
       "frameworks": [],
       "minimumSystemVersion": "10.13",

@@ -2,7 +2,7 @@
 
 基于 **Tauri + React + BiRefNet** 的本地 AI 抠图客户端，所有图片处理均在本地完成，无需上传云端，保护您的隐私与数据安全。
 
-[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/jkin8010/mopng-desktop)
+[![Version](https://img.shields.io/badge/version-0.5.0-blue)](https://github.com/jkin8010/mopng-desktop)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
@@ -19,8 +19,10 @@
 | 🤖 AI 智能抠图 | ✅ | 基于 BiRefNet ONNX 模型，本地推理 |
 | 🎭 前景/背景分离 | ✅ | 一键提取主体或移除背景 |
 | 👁️ 实时预览 | ✅ | 支持原图 / 遮罩 / 透明 / 白底 / 黑底 |
-| 📐 尺寸调整 | ✅ | 等比缩放或指定宽高 |
+| 📐 尺寸调整 | ✅ | 等比缩放或指定宽高，多模板支持 |
 | 📦 批量导出 | ✅ | PNG / JPG / WebP 格式 |
+| 🔌 多模型切换 | ✅ | BiRefNet / BiRefNet v2（通用·Lite·COD·HRSOD）/ RMBG 1.4 / BEN3，热切换无需重启 |
+| 🧩 插件系统 | ✅ | descriptor.json 自动发现，扩展新模型 |
 | 🖥️ 无边框界面 | ✅ | 现代化毛玻璃 UI，沉浸式体验 |
 | 🔒 完全本地 | ✅ | 图片不离开您的电脑 |
 
@@ -74,7 +76,7 @@ git clone https://github.com/jkin8010/mopng-desktop.git
 cd mopng-desktop
 
 # 安装前端依赖
-npm install
+pnpm install
 
 # Rust 依赖会在首次构建时自动安装
 ```
@@ -164,13 +166,16 @@ mopng-desktop/
 │   │   ├── main.rs              # 入口与命令注册
 │   │   ├── commands/            # Tauri 命令
 │   │   │   ├── mod.rs
+│   │   │   ├── download.rs      # 模型下载 + SHA256 校验
 │   │   │   ├── process.rs       # 图片处理
 │   │   │   ├── file.rs          # 文件操作
 │   │   │   └── export.rs        # 导出功能
-│   │   └── models/              # 数据模型
-│   │       ├── mod.rs
-│   │       ├── session.rs       # 会话管理
-│   │       └── birefnet.rs      # BiRefNet 模型封装
+│   │   └── models/              # 数据模型 + 插件系统
+│   │       ├── mod.rs            # MattingModel trait（插件协议）
+│   │       ├── registry.rs       # 模型注册表（三层锁）
+│   │       ├── birefnet.rs       # BiRefNet 模型
+│   │       ├── rmbg.rs           # RMBG 1.4 模型
+│   │       └── descriptor.rs     # 文件系统自动发现
 │   │
 │   ├── icons/                   # 应用图标
 │   └── capabilities/
@@ -198,8 +203,38 @@ mopng-desktop/
 - **[ndarray](https://docs.rs/ndarray)** — N 维数组计算
 
 ### AI 模型
+
+> 默认模型是 **BiRefNet v2**（DIS5K 通用档）。旧版本默认的 BiRefNet v1 会通过
+> persist 迁移自动切换过去；仍可在下拉框里换回 v1 / Lite / COD / HRSOD / BEN3。
+
 - **[BiRefNet](https://github.com/ZhengPeng7/BiRefNet)** — 双边参考网络抠图模型
+- **[BiRefNet v2](https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K)** — DINOv3 编码器 + 双分支解码
+- **[BEN3](https://huggingface.co/PramaLLC/BEN3)** — Background Erase Network，DINOv3 编码器 + 多假设分割
 - **ONNX Runtime** — 跨平台推理引擎
+
+> 官方权重与 ONNX 情况（2026-12 核对）：
+>
+> | 模型 | 官方权重 | hf-mirror | ModelScope | 应用内可直接下载 |
+> |------|---------|:---------:|:----------:|:---------------:|
+> | BEN3 | `PramaLLC/BEN3`（ben3.pth） | ✅ 官方 pth + 社区 ONNX `Crealika/BEN3-ONNX` | ✅ 官方 pth，无 ONNX | ✅ 带 SHA256 校验 |
+> | BiRefNet v2 系列 | `ZhengPeng7/BiRefNet-V2-*`（safetensors） | ✅ 官方仓库镜像 | ✅ 仅 Comfy-Org 打包版 | ❌ 无 ONNX，需本地导出 |
+> | RMBG 1.4 | `briaai/RMBG-1.4`（自带 ONNX） | ✅ | ✅ | ✅ |
+>
+> 社区的 BEN3 ONNX 与本项目自己导出的结果逐像素比对：`max_abs_diff = 0.00000`、`IoU = 1.0000`，
+> 输入同为 ImageNet 归一化的 `[1,3,1024,1024]`，输出单通道 alpha。
+>
+> BiRefNet v2 上游 README 里 ONNX 转换还挂在 `TODO(release)`，所以四个 checkpoint 只能本地导出，
+> 输出文件名与模型 id 一一对应：
+>
+> ```bash
+> python scripts/export_birefnet_v2_onnx.py --variant dis5k   # -> birefnet_v2.onnx
+> python scripts/export_birefnet_v2_onnx.py --variant lite    # -> birefnet_v2_lite.onnx
+> python scripts/export_birefnet_v2_onnx.py --variant cod     # -> birefnet_v2_cod.onnx
+> python scripts/export_birefnet_v2_onnx.py --variant hrsod   # -> birefnet_v2_hrsod.onnx
+> ```
+>
+> 生成的文件放进模型目录即被自动识别；模型目录路径见应用内「模型」对话框，
+> 或调用 `get_model_dir` 命令获取。BEN3 也可以自己导出：`python scripts/export_ben3_onnx.py`。
 
 ---
 
@@ -209,8 +244,9 @@ mopng-desktop/
 |:----:|------|:----:|
 | v0.1.0 | 基础抠图、批量处理、导出 | ✅ 当前 |
 | v0.2.0 | 模型自动下载、配置持久化 | ✅ 当前 |
-| v0.3.0 | 批量背景替换、尺寸模板 | 🔜 |
-| v0.4.0 | 插件系统、自定义模型 | 📋 |
+| v0.3.0 | 批量背景替换、尺寸模板 | ✅ 已发布 |
+| v0.4.0 | 插件系统、自定义模型 | ✅ 已发布 |
+| v0.5.0 | BEN3、BiRefNet v2 四档、默认模型升级为 BiRefNet v2、模型源修复 | ✅ 当前 |
 | v1.0.0 | 稳定版、多语言、自动更新 | 📋 |
 
 ---
