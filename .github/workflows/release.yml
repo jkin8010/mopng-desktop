@@ -159,26 +159,24 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $found = $null
-          foreach ($ver in @('1.24.4','1.24.3','1.24.2','1.24.1','1.24.0','1.23.2')) {
-            $name = "onnxruntime-win-x64-$ver"
-            $url = "https://github.com/microsoft/onnxruntime/releases/download/v$ver/$name.zip"
-            try {
-              Invoke-WebRequest -Uri $url -OutFile ort.zip -UseBasicParsing
-              $found = $name
-              break
-            } catch { Write-Host "miss: $url" }
-          }
-          if (-not $found) { throw 'no ONNX Runtime package for Windows' }
-          Expand-Archive -Path ort.zip -DestinationPath . -Force
-          "ORT_LIB_LOCATION=$((Get-Location).Path)\$found\lib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # Microsoft 的 GitHub Releases 上取不到 win-x64 包（多版本均 404），
+          # 改从 NuGet 拿官方 C++ 包：nupkg 内含 runtimes/win-x64/native 的 dll+lib
+          # 与 build/native/include 的头文件。
+          $ver = '1.24.4'
+          Invoke-WebRequest -Uri "https://globalcdn.nuget.org/packages/microsoft.ml.onnxruntime.$ver.nupkg" -OutFile ort.zip -UseBasicParsing
+          Expand-Archive -Path ort.zip -DestinationPath ortnuget -Force
+          New-Item -ItemType Directory -Force ortsdk\lib, ortsdk\include | Out-Null
+          Copy-Item 'ortnuget\runtimes\win-x64\native\onnxruntime.dll' ortsdk\lib\ -Force
+          Copy-Item 'ortnuget\runtimes\win-x64\native\onnxruntime.lib' ortsdk\lib\ -Force
+          Copy-Item 'ortnuget\build\native\include\*.h' ortsdk\include\ -Force
+          "ORT_LIB_LOCATION=$((Get-Location).Path)\ortsdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ORT_PREFER_DYNAMIC_LINK=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Copy-Item "$found\lib\onnxruntime.dll" -Destination 'src-tauri\onnxruntime.dll' -Force
+          Copy-Item 'ortnuget\runtimes\win-x64\native\onnxruntime.dll' -Destination 'src-tauri\onnxruntime.dll' -Force
           $confPath = 'src-tauri\tauri.conf.json'
           $conf = Get-Content $confPath -Raw | ConvertFrom-Json
           $conf.bundle.resources = @('resources/models/*/descriptor.json', 'onnxruntime.dll')
           $conf | ConvertTo-Json -Depth 32 | Set-Content $confPath -Encoding utf8
-          Write-Host "using $found"
+          Write-Host "ONNX Runtime $ver provisioned"
 
       # macOS 代码签名：导入 Developer ID 证书
       - name: Setup macOS code signing
