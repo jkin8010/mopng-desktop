@@ -124,13 +124,26 @@ jobs:
       # 注意：pyke.io 不提供 x86_64-apple-darwin 预编译静态库，所以使用
       # Microsoft 的 universal2 动态库（.dylib），通过 ORT_PREFER_DYNAMIC_LINK=1
       # 启用动态链接，构建后由 Bundle dylib 步骤将库打包进 .app bundle
+      # Intel 交叉编译：pyke 不提供 x86_64-apple-darwin 预编译（CDN 404），只能用
+      # Microsoft 的 macOS 包；版本必须与 ort 2.0-rc.12 的 ORT API 24 对齐（>= 1.24），
+      # 原先写死的 1.18.1 既下载不到、API 版本也不够。多个候选名依次尝试。
       - name: Download ONNX Runtime for macOS Intel cross-compilation
-        if: matrix.name == 'macOS-Intel' && steps.ort-cache.outputs.cache-hit != 'true'
+        if: matrix.name == 'macOS-Intel'
         run: |
-          curl -LO https://github.com/microsoft/onnxruntime/releases/download/v1.18.1/onnxruntime-osx-universal2-1.18.1.tgz
-          tar xzf onnxruntime-osx-universal2-1.18.1.tgz
-          echo "ORT_LIB_LOCATION=$(pwd)/onnxruntime-osx-universal2-1.18.1/lib" >> $GITHUB_ENV
-          echo "ORT_PREFER_DYNAMIC_LINK=1" >> $GITHUB_ENV
+          set -euo pipefail
+          for name in onnxruntime-osx-x64-1.24.2 onnxruntime-osx-universal2-1.24.2; do
+            url="https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/${name}.tgz"
+            if curl -fsSL -o /tmp/ort.tgz "$url"; then
+              tar xzf /tmp/ort.tgz
+              echo "ORT_LIB_LOCATION=$(pwd)/${name}/lib" >> "$GITHUB_ENV"
+              echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
+              echo "using $url"
+              exit 0
+            fi
+            echo "miss: $url"
+          done
+          echo "::error::no usable ONNX Runtime package for macOS Intel"
+          exit 1
 
       # macOS 代码签名：导入 Developer ID 证书
       - name: Setup macOS code signing

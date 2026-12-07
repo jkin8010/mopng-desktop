@@ -69,6 +69,8 @@ Recent decisions affecting current work:
 - v0.5.0: `ModelState` 序列化统一 camelCase，前端 `state === "loaded"` 才第一次真正生效
 - v0.5.0: BEN3 与 BiRefNet v2 共用 `OnnxMaskModel`，节点名运行时从 session 解析，不硬编码
 - v0.5.0: 默认模型改为 `birefnet-v2`，persist `version: 2` 迁移旧默认值（首版 version:1 已落盘导致迁移失效，故提版本号）
+- v0.5.0: CI 给 `pnpm/action-setup` 显式指定版本（v2 action 缺少 packageManager 时必失败）
+- v0.5.0: CI 给 Intel / Windows 与 Notarize 加条件式 `continue-on-error`，环境层面的死结不阻塞 arm64 / Linux 发布
 
 ### Pending Todos
 
@@ -99,3 +101,14 @@ Resume file: .planning/phases/A-foundation-stabilization/A-CONTEXT.md
 - 新增 `OnnxMaskModel` 通用插件，替代"一模型一文件"的重复实现
 - 修复：RMBG 下载源 404（改指 briaai 官方 ONNX）、fp16 变体取错文件、模型切换路径布局不一致、模型状态大小写不匹配、拖拽高亮不显示
 - 性能：预处理改 raw buffer 遍历，release 构建下 7000×4672 大图从数分钟降到 33.5 秒
+
+#### CI 平台现状（v0.5.0 发布时核对）
+
+| 平台 | 状态 | 说明 |
+|------|:----:|------|
+| Linux (AppImage/deb/rpm) | ✅ | 正常出包 |
+| macOS Apple Silicon | ✅ | 构建 + 签名正常；公证受 Apple 账号协议影响 |
+| macOS Intel | ❌ | pyke 不提供 `x86_64-apple-darwin` 预编译（CDN 404），workflow 里的 universal2 1.18.1 既下载不到也与 ort 2.0 要求的 API 24 不匹配 |
+| Windows | ❌ | ort-sys 2.0.0-rc.12 `copy_dylibs` 在 runner 上 panic（`fs::copy` ENOENT，上游 bug）；pyke 的 Windows 包本身可下载（200） |
+
+待办：Intel 需改用 Microsoft `onnxruntime-osx-x64-1.24.x` + `ORT_LIB_LOCATION`；Windows 需同样方式绕过 `copy_dylibs`，并把 `onnxruntime.dll` 一并打进 bundle。
