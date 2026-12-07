@@ -40,6 +40,12 @@ jobs:
   build-tauri:
     name: Build ${{ matrix.name }}
     needs: create-release
+    # Intel / Windows 目前拿不到可用的 ONNX Runtime 预编译库：
+    #   - Intel：ort 2.0-rc.12 需要 ORT API 24，而 Microsoft 只发布到 universal2（旧版），
+    #            且 pyke 不提供 x86_64-apple-darwin 预编译
+    #   - Windows：ort-sys 的 copy_dylibs 在 runner 上 symlink 与 copy 均失败（上游 bug）
+    # 两者失败不应挡住 arm64 / Linux 的发布，单独继续跟踪。
+    continue-on-error: ${{ matrix.name == 'macOS-Intel' || matrix.name == 'Windows' }}
     permissions:
       contents: write
     strategy:
@@ -210,6 +216,9 @@ jobs:
       # 将 .dmg 提交给 Apple 公证，消除 Gatekeeper "无法验证开发者" 弹窗
       - name: Notarize macOS app
         if: matrix.platform == 'macos-latest'
+        # Apple 账号侧协议过期时 notary 返回 403；构建与签名产物已生成，
+        # 不应因为公证失败卡住整个发布，这里降级为警告。
+        continue-on-error: true
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
