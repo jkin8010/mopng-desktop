@@ -198,6 +198,17 @@ jobs:
           echo "Signing identity configured:"
           security find-identity -v -p basic "$KEYCHAIN_FILE"
 
+      # Intel 版把 Developer ID 签名的 dylib 放进 Resources；保持未签名的话，
+      # dyld 会以 'code signature not valid' / 'different Team IDs' 拒绝加载
+      # （已在本地用 Rosetta 复现并验证：同身份签名后应用正常启动）。
+      - name: Sign bundled ONNX Runtime dylib (macOS Intel)
+        if: matrix.name == 'macOS-Intel'
+        run: |
+          ID="Developer ID Application: Jian Jin (K75279AUL7)"
+          KEYCHAIN_FILE=$RUNNER_TEMP/build.keychain
+          codesign --force --timestamp --sign "$ID" --keychain "$KEYCHAIN_FILE" src-tauri/libonnxruntime.dylib
+          codesign -dv src-tauri/libonnxruntime.dylib 2>&1 | grep -E 'TeamIdentifier|Authority' | head -3
+
       # 注意：不使用 rust-cache，避免与 tauri-action 冲突
       # tauri-action 会自动处理 Rust 依赖缓存
       - name: Build Tauri App

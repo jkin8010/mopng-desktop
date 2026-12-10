@@ -5,7 +5,7 @@
 
 基于 **Tauri + React + BiRefNet** 的本地 AI 抠图客户端，所有图片处理均在本地完成，无需上传云端，保护您的隐私与数据安全。
 
-[![Version](https://img.shields.io/badge/version-0.5.5-blue)](https://github.com/jkin8010/mopng-desktop)
+[![Version](https://img.shields.io/badge/version-0.5.6-blue)](https://github.com/jkin8010/mopng-desktop)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
@@ -254,7 +254,8 @@ mopng-desktop/
 | v0.5.2 | Windows 安装包打包（ONNX Runtime 供给 + dll 随包分发） | ✅ 已发布 |
 | v0.5.3 | Windows 链接路径修正（ORT_LIB_LOCATION 指向 lib 目录） | ✅ 已发布 |
 | v0.5.4 | macOS Intel (x86_64) 支持：ort 锁 api-18 + ORT 1.18.1 x64 dylib 随包分发 | ✅ 已发布 |
-| v0.5.5 | Intel 打包链路收尾（移除旧的 Frameworks 后处理，改为校验 Resources 内的 dylib） | ✅ 当前 |
+| v0.5.5 | Intel 打包链路收尾（移除旧的 Frameworks 后处理，改为校验 Resources 内的 dylib） | ✅ 已发布 |
+| v0.5.6 | Intel 版 dylib 用 Developer ID 同身份签名（否则 dyld 拒载） | ✅ 当前 |
 | v1.0.0 | 稳定版、多语言、自动更新 | 📋 |
 
 ---
