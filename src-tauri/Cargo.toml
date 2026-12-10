@@ -1,6 +1,6 @@
 [package]
 name = "mopng-desktop"
-version = "0.5.3"
+version = "0.5.4"
 description = "MoPNG Desktop - AI Image Matting Tool"
 authors = ["jkin8010"]
 edition = "2021"
@@ -18,7 +18,11 @@ serde_json = "1"
 reqwest = { version = "0.12", features = ["stream"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "rayon"] }
 ndarray = "0.17"
-ort = { version = "2.0.0-rc.12", features = ["download-binaries", "ndarray"] }
+# api-18 (not the default api-24): Microsoft stopped shipping macOS x64 builds of
+# ONNX Runtime at 1.24, so the Intel build links ORT 1.18.1. Windows/Linux/arm64
+# run newer runtimes — they are backward compatible with the API 18 surface, and
+# this project only uses Session/SessionOptions/Tensor anyway.
+ort = { version = "2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "copy-dylibs", "api-18"] }
 uuid = { version = "1.8", features = ["v4"] }
 anyhow = "1.0"
 tokio = { version = "1.36", features = ["rt-multi-thread", "fs"] }
