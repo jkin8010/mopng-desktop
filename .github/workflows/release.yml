@@ -213,34 +213,16 @@ jobs:
 
       # 将 libonnxruntime.dylib 打包进 .app bundle 的 Frameworks 目录
       # 并修复二进制中的库引用路径
-      - name: Bundle ONNX Runtime dylib for macOS Intel
+      # dylib 已由 bundle.resources 打进 Contents/Resources，二进制里记录的是
+      # @executable_path/../Resources/libonnxruntime.dylib（见 Provision 步骤），
+      # 这里只做校验：文件和链接引用都在，说明这份 dmg 在 Intel 上能启动。
+      - name: Verify ONNX Runtime bundled (macOS Intel)
         if: matrix.name == 'macOS-Intel'
         run: |
-          # 查找 tauri 构建生成的 .app bundle
           APP_BUNDLE=$(find src-tauri/target -name "*.app" -type d | head -1)
-          echo "Found app bundle: $APP_BUNDLE"
-
-          # 创建 Frameworks 目录
-          mkdir -p "$APP_BUNDLE/Contents/Frameworks"
-
-          # 复制 libonnxruntime.dylib
-          cp onnxruntime-osx-universal2-1.18.1/lib/libonnxruntime*.dylib "$APP_BUNDLE/Contents/Frameworks/"
-
-          # 修复 dylib 自身的 install name（确保 @rpath 正确）
-          for DYLIB in "$APP_BUNDLE/Contents/Frameworks/"libonnxruntime*.dylib; do
-            chmod +w "$DYLIB"
-            install_name_tool -id "@rpath/$(basename "$DYLIB")" "$DYLIB" 2>/dev/null || true
-          done
-
-          # 修复主二进制中的引用路径
-          BINARY="$APP_BUNDLE/Contents/MacOS/mopng-desktop"
-          if [ -f "$BINARY" ]; then
-            # 添加 rpath 指向 Frameworks 目录
-            install_name_tool -add_rpath "@executable_path/../Frameworks" "$BINARY" 2>/dev/null || true
-            # 打印链接信息以便调试
-            echo "Binary dylib references:"
-            otool -L "$BINARY" | grep onnxruntime
-          fi
+          echo "app: $APP_BUNDLE"
+          ls -l "$APP_BUNDLE/Contents/Resources/libonnxruntime.dylib"
+          otool -L "$APP_BUNDLE/Contents/MacOS/mopng-desktop" | grep onnxruntime
 
       # macOS 公证 (Notarization)
       # 将 .dmg 提交给 Apple 公证，消除 Gatekeeper "无法验证开发者" 弹窗
