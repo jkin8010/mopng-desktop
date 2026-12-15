@@ -15,8 +15,8 @@ import { Loader2 } from "lucide-react";
 import type { MattingTask, ModelInfo } from "@/types";
 import { generateId } from "@/lib/id";
 
-/** 首次启动的默认模型：BiRefNet v2（DIS5K 通用档）。 */
-const DEFAULT_MODEL_ID = "birefnet-v2";
+/** 首次启动的默认模型：visihue-mini FP16（自研高频抠图，体积减半、精度与 FP32 等价）。 */
+const DEFAULT_MODEL_ID = "visihue-mini-fp16";
 
 // React StrictMode runs mount effects twice; loading a 400MB ONNX twice is pure waste.
 let bootstrapStarted = false;

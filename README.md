@@ -207,8 +207,8 @@ mopng-desktop/
 
 ### AI 模型
 
-> 默认模型是 **BiRefNet v2**（DIS5K 通用档）。旧版本默认的 BiRefNet v1 会通过
-> persist 迁移自动切换过去；仍可在下拉框里换回 v1 / Lite / COD / HRSOD / BEN3。
+> 默认模型是 **visihue-mini (FP16)**（自研高频抠图）。历史默认（BiRefNet v1 → v2 →
+> visihue-mini）会通过 persist 迁移自动跟进；仍可在下拉框里换回 v1 / v2 系列 / BEN3 / RMBG。
 
 - **[BiRefNet](https://github.com/ZhengPeng7/BiRefNet)** — 双边参考网络抠图模型
 - **[BiRefNet v2](https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K)** — DINOv3 编码器 + 双分支解码
