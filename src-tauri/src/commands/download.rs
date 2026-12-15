@@ -103,6 +103,16 @@ pub struct ModelInfo {
     pub size_bytes: u64,
 }
 
+/// model-download-complete 事件载荷。带 model_id：下载期间用户可能已切换模型，
+/// 前端必须按下载时的模型初始化，而不是"当前选中"的那个。
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadCompleteEvent {
+    pub exists: bool,
+    pub path: String,
+    pub size_bytes: u64,
+    pub model_id: String,
+}
+
 #[tauri::command]
 pub fn check_model(app: AppHandle, model_id: Option<String>) -> Result<ModelInfo, String> {
     let id = model_id.unwrap_or_else(|| "birefnet".to_string());
@@ -183,10 +193,11 @@ async fn download_model_with_fallback(app: AppHandle, model_id: &str) -> Result<
                 }
 
                 let final_size = tokio::fs::metadata(&model_path).await.map(|m| m.len()).unwrap_or(0);
-                let _ = app.emit("model-download-complete", ModelInfo {
+                let _ = app.emit("model-download-complete", DownloadCompleteEvent {
                     exists: true,
                     path: path.clone(),
                     size_bytes: final_size,
+                    model_id: model_id.to_string(),
                 });
                 return Ok(path);
             }

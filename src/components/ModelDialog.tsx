@@ -26,6 +26,7 @@ interface ModelCompleteEvent {
   exists: boolean;
   path: string;
   size_bytes: number;
+  model_id?: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -102,8 +103,12 @@ export function ModelDialog() {
         (event) => {
           if (!mounted) return;
           const { exists, path, size_bytes } = event.payload;
+          // 事件是全局的，模型 id 用下载时下发的那一个；旧载荷（无 model_id）退回当前选中。
+          // 不能用挂载时的闭包值——下载前切换过模型的话那是过期快照，
+          // 会把新权重 init 进旧模型的槽位（fp32 进 ben3 事故的根因）。
+          const downloadedModelId = event.payload.model_id ?? useStore.getState().activeModelId;
           // 加载模型到内存
-          invoke("init_model", { modelId: activeModelId, modelPath: path }).catch(
+          invoke("init_model", { modelId: downloadedModelId, modelPath: path }).catch(
             (e) => console.warn("初始化模型失败:", e)
           );
           setModelStatus({
