@@ -196,8 +196,17 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
     store.setModelSwitchingError(null);
     setActiveModelId(newModelId);
 
-    // 未下载的模型直接弹下载框；switch_model 对缺失文件只会报错，界面上没有别的下载入口
-    if (store.availableModels.find((m) => m.id === newModelId)?.state === "notDownloaded") {
+    // availableModels 的 state 只反映"被选中过"的模型，不反映磁盘文件是否存在；
+    // 以 check_model 的结果为准，文件已存在的直接走切换
+    let fileExists = false;
+    try {
+      const info = await invoke<{ exists: boolean }>("check_model", { modelId: newModelId });
+      fileExists = info.exists;
+    } catch {
+      // 查询失败按缺失处理
+    }
+    if (!fileExists) {
+      // 未下载的模型直接弹下载框；switch_model 对缺失文件只会报错，界面上没有别的下载入口
       store.setModelSwitching(false);
       openDownloadDialog();
       return;
