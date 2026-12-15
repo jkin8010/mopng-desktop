@@ -670,7 +670,7 @@ fn visihue_descriptors() -> Vec<ModelDescriptor> {
                 description: plugin.description().to_string(),
                 filename: plugin.filename().to_string(),
                 sources: plugin.sources(),
-                checksum: None,
+                checksum: Some(variant.checksum().to_string()),
                 param_schema: plugin.param_schema(),
                 capabilities: plugin.capabilities(),
                 input_size: Some(plugin.input_size()),
@@ -784,6 +784,9 @@ mod tests {
                 .find(|d| d.id == variant.id())
                 .unwrap_or_else(|| panic!("{} missing from default descriptors", variant.id()));
             assert_eq!(d.filename, variant.filename());
+            // checksum 必须带上：下载路径按它流式强校验，否则 MODEL_URL 之类的
+            // 高优先源把别的权重下下来也会被照单全收
+            assert_eq!(d.checksum.as_deref(), Some(variant.checksum()));
             assert_eq!(d.sources.len(), 3, "{} 需要 ModelScope / HF Mirror / HuggingFace", variant.id());
             assert_eq!(d.sources[0].id, "modelscope", "国内源排第一，后端按顺序回退");
             assert!(d.sources[0].url.contains("jkin8010/visihue-mini/resolve/main/"));

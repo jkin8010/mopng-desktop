@@ -57,6 +57,16 @@ impl VisihueVariant {
         }
     }
 
+    /// 发布权重的 SHA256（与 HuggingFace LFS oid / MODEL_CARD 一致）。下载路径用它做
+    /// 流式强校验——没有它，.env 的 MODEL_URL 指向别的模型时会把错误权重存到本变体名下。
+    pub fn checksum(self) -> &'static str {
+        match self {
+            Self::Fp16 => "2c09fd2ded6e04e1c8bc9cf60064ed00c6dc9ff9fa36026d711e9fc9b9cc08de",
+            Self::Int8 => "e8c696de6157e238d254ce9342b29d94bd10a5f08cf305c5fe05c9050be843b0",
+            Self::Fp32 => "6057ad862bb2187438e24d995f3abe1e331131294c18c46f8e0ed22d8a71584e",
+        }
+    }
+
     fn description(self) -> &'static str {
         match self {
             Self::Fp16 => "自研高频抠图模型（DINOv3 ViT-B + 循环解码器），FP16 权重约 196MB，精度与 FP32 等价，推荐",
@@ -605,6 +615,22 @@ mod tests {
             assert!(v.filename().ends_with(".onnx"), "{}", v.id());
         }
         assert_eq!(VisihueVariant::from_id("visihue-mini"), None);
+    }
+
+    #[test]
+    fn checksums_match_published_weights() {
+        let sums: std::collections::BTreeSet<&str> =
+            VisihueVariant::ALL.iter().map(|v| v.checksum()).collect();
+        assert_eq!(sums.len(), 3, "三档权重的 SHA256 不能相同");
+        for v in VisihueVariant::ALL {
+            let sum = v.checksum();
+            assert_eq!(sum.len(), 64, "{} checksum 不是合法的 sha256 十六进制", v.id());
+            assert!(sum.chars().all(|c| c.is_ascii_hexdigit()), "{}", v.id());
+        }
+        // MODEL_CARD.zh-CN.md「发布文件清单」中的前 12 位
+        assert!(VisihueVariant::Fp16.checksum().starts_with("2c09fd2ded6e"));
+        assert!(VisihueVariant::Int8.checksum().starts_with("e8c696de6157"));
+        assert!(VisihueVariant::Fp32.checksum().starts_with("6057ad862bb2"));
     }
 
     #[test]
