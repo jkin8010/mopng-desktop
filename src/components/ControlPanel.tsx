@@ -25,6 +25,24 @@ interface ControlPanelProps {
   onOpenSettings: () => void;
 }
 
+/**
+ * 弹出当前 activeModelId 的下载框。modelStatus 是全局单例，先清掉上一个模型留下的
+ * "已就绪"，否则 ModelDialog 会按 exists=true 渲染成就绪态而不是下载按钮。
+ */
+function openDownloadDialog() {
+  const store = useStore.getState();
+  store.setModelStatus({
+    exists: false,
+    downloading: false,
+    progress: 0,
+    bytesDownloaded: 0,
+    totalBytes: 0,
+    error: undefined,
+    state: "notDownloaded",
+  });
+  store.setModelDialogOpen(true);
+}
+
 export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
   const {
     tasks,
@@ -47,6 +65,7 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
   const activeModelInfo = availableModels.find((m) => m.id === activeModelId);
   const modelNotReady = activeModelInfo?.state !== "loaded";
   const modelIsLoading = activeModelInfo?.state === "loading";
+  const needsDownload = activeModelInfo?.state === "notDownloaded";
 
   const handleModeChange = (value: string) => {
     updateSettings({ mode: value as MattingMode });
@@ -173,14 +192,23 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
   })();
 
   const handleModelChange = useCallback(async (newModelId: string) => {
-    useStore.getState().setModelSwitchingError(null);
+    const store = useStore.getState();
+    store.setModelSwitchingError(null);
     setActiveModelId(newModelId);
-    useStore.getState().setModelSwitching(true);
+
+    // 未下载的模型直接弹下载框；switch_model 对缺失文件只会报错，界面上没有别的下载入口
+    if (store.availableModels.find((m) => m.id === newModelId)?.state === "notDownloaded") {
+      store.setModelSwitching(false);
+      openDownloadDialog();
+      return;
+    }
+
+    store.setModelSwitching(true);
     try {
       await invoke("switch_model", { modelId: newModelId });
     } catch (err) {
       console.error("模型切换失败:", err);
-      useStore.getState().setModelSwitching(false);
+      store.setModelSwitching(false);
     }
   }, [setActiveModelId]);
 
@@ -622,14 +650,14 @@ export function ControlPanel({ onOpenSettings }: ControlPanelProps) {
           <div className="space-y-2">
             <Button
               className="w-full"
-              onClick={handleProcess}
-              disabled={!selectedTask || isProcessing || selectedTask.status === "processing" || modelNotReady}
+              onClick={needsDownload ? openDownloadDialog : handleProcess}
+              disabled={needsDownload ? isProcessing : (!selectedTask || isProcessing || selectedTask.status === "processing" || modelNotReady)}
             >
               <Play className="w-4 h-4 mr-2" />
               {(() => {
+                if (needsDownload) return "下载模型";
                 if (isProcessing || selectedTask?.status === "processing") return "处理中...";
                 if (modelIsLoading) return "模型加载中...";
-                if (activeModelInfo?.state === "notDownloaded") return "请先下载模型";
                 if (activeModelInfo?.state === "error") return "模型加载失败";
                 return "开始抠图";
               })()}

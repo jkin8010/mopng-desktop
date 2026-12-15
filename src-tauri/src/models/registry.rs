@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::commands::ModelSource;
 use crate::models::descriptor::DescriptorJson;
+use crate::models::visihue::VisihueVariant;
 use crate::models::MattingModel;
 use crate::models::ModelState;
 use crate::models::PluginCapabilities;
@@ -360,7 +361,11 @@ fn create_model(id: &str) -> Result<Box<dyn MattingModel>, String> {
         "birefnet-v2-lite" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2_lite())),
         "birefnet-v2-cod" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2_cod())),
         "birefnet-v2-hrsod" => Ok(Box::new(crate::models::onnx_mask::OnnxMaskModel::birefnet_v2_hrsod())),
-        _ => Err(format!("不支持的模型: {}", id)),
+        // visihue-mini 的 id → 变体映射只维护在 VisihueVariant 一处
+        id => match crate::models::visihue::VisihueModel::from_id(id) {
+            Some(model) => Ok(Box::new(model)),
+            None => Err(format!("不支持的模型: {}", id)),
+        },
     }
 }
 
@@ -646,6 +651,34 @@ pub(crate) fn default_descriptors() -> Vec<ModelDescriptor> {
             std: Some(vec![0.229, 0.224, 0.225]),
         },
     ]
+    .into_iter()
+    .chain(visihue_descriptors())
+    .collect()
+}
+
+/// visihue-mini 三档权重。id / 文件名 / 下载源 / 参数 schema 全部取自插件，
+/// 不在这里再抄一遍——MattingModel 上那几个方法只有这里调用。
+fn visihue_descriptors() -> Vec<ModelDescriptor> {
+    use crate::models::visihue::{VisihueModel, INPUT_MEAN, INPUT_STD};
+    VisihueVariant::ALL
+        .iter()
+        .map(|&variant| {
+            let plugin = VisihueModel::new(variant);
+            ModelDescriptor {
+                id: plugin.id().to_string(),
+                name: plugin.name().to_string(),
+                description: plugin.description().to_string(),
+                filename: plugin.filename().to_string(),
+                sources: plugin.sources(),
+                checksum: None,
+                param_schema: plugin.param_schema(),
+                capabilities: plugin.capabilities(),
+                input_size: Some(plugin.input_size()),
+                mean: Some(INPUT_MEAN.to_vec()),
+                std: Some(INPUT_STD.to_vec()),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -739,6 +772,46 @@ mod tests {
         assert_eq!(descriptors.len(), 0, "Should skip invalid descriptor.json");
 
         clean(&root);
+    }
+
+    #[test]
+    fn default_descriptors_include_visihue_variants() {
+        let descriptors = default_descriptors();
+        let mut first_urls = Vec::new();
+        for variant in VisihueVariant::ALL {
+            let d = descriptors
+                .iter()
+                .find(|d| d.id == variant.id())
+                .unwrap_or_else(|| panic!("{} missing from default descriptors", variant.id()));
+            assert_eq!(d.filename, variant.filename());
+            assert_eq!(d.sources.len(), 3, "{} 需要 ModelScope / HF Mirror / HuggingFace", variant.id());
+            assert_eq!(d.sources[0].id, "modelscope", "国内源排第一，后端按顺序回退");
+            assert!(d.sources[0].url.contains("jkin8010/visihue-mini/resolve/main/"));
+            first_urls.push(d.sources[0].url.clone());
+            assert_eq!(d.input_size, Some(1024));
+            // 图内自带归一化，描述符里的 mean/std 只能是 0 / 1，否则会做两次归一化
+            assert_eq!(d.mean, Some(vec![0.0, 0.0, 0.0]));
+            assert_eq!(d.std, Some(vec![1.0, 1.0, 1.0]));
+            assert_eq!(d.param_schema["properties"]["refine_edges"]["type"], "boolean");
+            assert!(d.capabilities.matting && d.capabilities.edge_refinement);
+        }
+        first_urls.sort();
+        first_urls.dedup();
+        assert_eq!(first_urls.len(), 3, "三档权重各自指向不同的仓库文件");
+
+        let ids: std::collections::HashSet<&str> = descriptors.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids.len(), descriptors.len(), "默认描述符的 id 不能重复");
+    }
+
+    #[test]
+    fn create_model_builds_visihue_variants() {
+        for variant in VisihueVariant::ALL {
+            let model = create_model(variant.id()).unwrap_or_else(|e| panic!("{}", e));
+            assert_eq!(model.id(), variant.id());
+            assert_eq!(model.filename(), variant.filename());
+            assert!(!model.is_loaded(), "工厂只构造，不加载 session");
+        }
+        assert!(create_model("visihue-mini").is_err(), "裸名字不是模型 id，三档要分开选");
     }
 
     #[test]

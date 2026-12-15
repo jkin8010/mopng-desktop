@@ -24,7 +24,7 @@
 | 👁️ 实时预览 | ✅ | 支持原图 / 遮罩 / 透明 / 白底 / 黑底 |
 | 📐 尺寸调整 | ✅ | 等比缩放或指定宽高，多模板支持 |
 | 📦 批量导出 | ✅ | PNG / JPG / WebP 格式 |
-| 🔌 多模型切换 | ✅ | BiRefNet / BiRefNet v2（通用·Lite·COD·HRSOD）/ RMBG 1.4 / BEN3，热切换无需重启 |
+| 🔌 多模型切换 | ✅ | BiRefNet / BiRefNet v2（通用·Lite·COD·HRSOD）/ RMBG 1.4 / BEN3 / visihue-mini（FP16·INT8·FP32），热切换无需重启 |
 | 🧩 插件系统 | ✅ | descriptor.json 自动发现，扩展新模型 |
 | 🖥️ 无边框界面 | ✅ | 现代化毛玻璃 UI，沉浸式体验 |
 | 🔒 完全本地 | ✅ | 图片不离开您的电脑 |
@@ -213,6 +213,18 @@ mopng-desktop/
 - **[BiRefNet](https://github.com/ZhengPeng7/BiRefNet)** — 双边参考网络抠图模型
 - **[BiRefNet v2](https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K)** — DINOv3 编码器 + 双分支解码
 - **[BEN3](https://huggingface.co/PramaLLC/BEN3)** — Background Erase Network，DINOv3 编码器 + 多假设分割
+- **[visihue-mini](https://modelscope.cn/models/jkin8010/visihue-mini)** — 自研高频抠图模型（DINOv3 ViT-B + 循环解码器 + 6 尺度 BiRef 金字塔，97.6M 参数）。官方发布 ONNX，三档精度可应用内直接下载：
+>
+> | 变体 | 模型 id | 权重 | 特点 |
+> |------|---------|------|------|
+> | FP16 (W16A32) | `visihue-mini-fp16` | `model_fp16.onnx`（196MB） | 精度与 FP32 等价，推荐 |
+> | INT8 (W8A32) | `visihue-mini-int8` | `model_int8_w8a32.onnx`（101MB） | 体积最小、冷加载最快 |
+> | FP32 | `visihue-mini-fp32` | `model.onnx`（391MB） | 全精度基准 |
+>
+> 输入为 `[0,1]` RGB（图内自带 ImageNetNorm，外部不做 mean/std）；后端按形状取 `alpha` logits，
+> sigmoid 后双三次放大回原图分辨率；超过 1024px 的图片默认启用原图颜色引导滤波细化边缘
+> （可在「模型参数」里关闭）。Rust 管线与官方 Gradio 参考实现在真实用户图上逐像素对齐
+> （1024² 输入 IoU 1.0000 / 平均差 0，2048² 输入 IoU 0.9992）。
 - **ONNX Runtime** — 跨平台推理引擎
 
 > 官方权重与 ONNX 情况（2026-12 核对）：
