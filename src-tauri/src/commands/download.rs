@@ -286,7 +286,6 @@ async fn download_from_source(
 
     let downloaded_ref = Arc::new(AtomicU64::new(downloaded));
     let start_time = std::time::Instant::now();
-    let last_emit = Arc::new(AtomicU64::new(downloaded));
 
     // SHA256 流式累加
     let mut hasher = Sha256::new();
@@ -306,11 +305,11 @@ async fn download_from_source(
         hasher.update(&chunk);
 
         let new_downloaded = downloaded_ref.fetch_add(chunk.len() as u64, Ordering::SeqCst) + chunk.len() as u64;
-        let last = last_emit.load(Ordering::SeqCst);
         let elapsed = start_time.elapsed().as_secs_f64();
 
-        if new_downloaded.saturating_sub(last) >= 524_288 || elapsed >= 0.2 {
-            last_emit.store(new_downloaded, Ordering::SeqCst);
+        // 纯时间节流：按字节数节流在快速链路上会退化成每个 chunk 发一个事件（每秒几十个），
+        // 前端的过渡动画被高频打断重排，进度条看起来在闪烁。~150ms 一个事件足够平滑。
+        if elapsed >= 0.15 || new_downloaded >= actual_total {
             let speed = if elapsed > 0.0 { (new_downloaded as f64 / elapsed) / 1_048_576.0 } else { 0.0 };
             let eta = if speed > 0.0 && actual_total > 0 {
                 ((actual_total.saturating_sub(new_downloaded) as f64) / (speed * 1_048_576.0)) as u64

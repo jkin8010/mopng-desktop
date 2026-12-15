@@ -55,6 +55,9 @@ export function ModelDialog() {
   const [showManualUrl, setShowManualUrl] = useState<boolean>(false);
   const [downloadErrors, setDownloadErrors] = useState<SourceError[]>([]);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  // 进度事件按渲染帧合并：突发事件只保留最新一个，避免高频 setModelStatus 打断过渡动画
+  const pendingProgressRef = useRef<DownloadProgressEvent | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   const activeModel = availableModels.find((m) => m.id === activeModelId);
   const modelDisplayName = activeModel?.name ?? "AI 模型";
@@ -67,19 +70,30 @@ export function ModelDialog() {
     let unlistenComplete: UnlistenFn | null = null;
 
     const setupListeners = async () => {
+      const applyProgress = () => {
+        rafRef.current = null;
+        const payload = pendingProgressRef.current;
+        if (!payload || !mounted) return;
+        pendingProgressRef.current = null;
+        const { bytes_downloaded, total_bytes, percentage, speed_mbps } = payload;
+        setModelStatus({
+          ...useStore.getState().modelStatus,
+          bytesDownloaded: bytes_downloaded,
+          totalBytes: total_bytes,
+          progress: percentage,
+          speed: speed_mbps,
+          downloading: true,
+        });
+      };
+
       unlistenProgress = await listen<DownloadProgressEvent>(
         "model-download-progress",
         (event) => {
           if (!mounted) return;
-          const { bytes_downloaded, total_bytes, percentage, speed_mbps } = event.payload;
-          setModelStatus({
-            ...useStore.getState().modelStatus,
-            bytesDownloaded: bytes_downloaded,
-            totalBytes: total_bytes,
-            progress: percentage,
-            speed: speed_mbps,
-            downloading: true,
-          });
+          pendingProgressRef.current = event.payload;
+          if (rafRef.current == null) {
+            rafRef.current = requestAnimationFrame(applyProgress);
+          }
         }
       );
 
@@ -109,6 +123,7 @@ export function ModelDialog() {
 
     return () => {
       mounted = false;
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
       unlistenProgress?.();
       unlistenComplete?.();
     };
