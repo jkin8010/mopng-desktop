@@ -806,6 +806,69 @@ mod tests {
         assert_eq!(ids.len(), descriptors.len(), "默认描述符的 id 不能重复");
     }
 
+    /// 全新安装（models 目录为空）时的完整模型清单快照。
+    /// load_descriptors(空目录) = scan_models_directory(空) + default_descriptors，
+    /// 前端下拉框、下载框、「本地导出」指引全部由这份清单驱动。
+    #[test]
+    fn fresh_install_catalog_matches_snapshot() {
+        let empty = temp_dir("fresh-install-catalog");
+        clean(&empty);
+        fs::create_dir_all(&empty).unwrap();
+
+        // 空目录 scan 结果为空，合并后就是内置默认
+        assert_eq!(scan_models_directory(empty.as_path()).len(), 0);
+        let catalog = load_descriptors(empty.as_path());
+
+        // (id, filename, sources 数量, 默认源下标, checksum)
+        let expected: &[(&str, &str, usize, Option<usize>, Option<&str>)] = &[
+            ("birefnet", "birefnet.onnx", 3, Some(0), None),
+            ("rmbg-fp32", "rmbg.onnx", 3, Some(0), None),
+            ("rmbg-fp16", "rmbg_fp16.onnx", 3, Some(0), None),
+            ("ben3", "ben3.onnx", 2, Some(0), Some("798ff57f5cd8eef08eb8475f663369644ace44af14e2f3f261146e2322379af2")),
+            ("birefnet-v2", "birefnet_v2.onnx", 0, None, None),
+            ("birefnet-v2-lite", "birefnet_v2_lite.onnx", 0, None, None),
+            ("birefnet-v2-cod", "birefnet_v2_cod.onnx", 0, None, None),
+            ("birefnet-v2-hrsod", "birefnet_v2_hrsod.onnx", 0, None, None),
+            ("visihue-mini-fp16", "visihue_mini_fp16.onnx", 3, Some(0), Some(VisihueVariant::Fp16.checksum())),
+            ("visihue-mini-int8", "visihue_mini_int8.onnx", 3, Some(0), Some(VisihueVariant::Int8.checksum())),
+            ("visihue-mini-fp32", "visihue_mini_fp32.onnx", 3, Some(0), Some(VisihueVariant::Fp32.checksum())),
+        ];
+        assert_eq!(catalog.len(), expected.len(), "新安装清单条目数不符");
+
+        for (i, (id, filename, sources, default_idx, checksum)) in expected.iter().enumerate() {
+            let d = &catalog[i];
+            assert_eq!(d.id, *id, "第 {} 个模型 id 不符", i);
+            assert_eq!(d.filename, *filename, "{} 文件名不符", id);
+            assert_eq!(d.sources.len(), *sources, "{} 下载源数量不符", id);
+            match default_idx {
+                Some(idx) => {
+                    let defaults = d.sources.iter().filter(|s| s.default).count();
+                    assert_eq!(defaults, 1, "{} 应恰有一个默认源", id);
+                    assert!(d.sources[*idx].default, "{} 第 {} 个源应为默认", id, idx);
+                }
+                None => {} // 无源模型：UI 显示「本地导出」指引，不显示下载按钮
+            }
+            assert_eq!(d.checksum.as_deref(), *checksum, "{} checksum 不符", id);
+            assert_eq!(
+                d.param_schema["type"], "object",
+                "{} param_schema 必须是合法 JSON Schema（前端控件依赖）",
+                id
+            );
+            assert!(d.capabilities.matting, "{} 必须声明抠图能力", id);
+        }
+
+        // 默认模型 id 必须存在于清单中，否则首启 check_model 直接报未知模型
+        assert!(
+            catalog.iter().any(|d| d.id == "visihue-mini-fp16"),
+            "默认模型 visihue-mini-fp16 必须在新安装清单中"
+        );
+        // 无 checksum 的可下载模型：下载走"跳过校验"路径（BEN3 除外——它有官方社区导出哈希）
+        let birefnet = catalog.iter().find(|d| d.id == "birefnet").unwrap();
+        assert!(birefnet.checksum.is_none(), "BiRefNet v1 社区导出无固定哈希，不应设 checksum");
+
+        clean(&empty);
+    }
+
     #[test]
     fn create_model_builds_visihue_variants() {
         for variant in VisihueVariant::ALL {
