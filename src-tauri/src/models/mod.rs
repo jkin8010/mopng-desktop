@@ -12,6 +12,7 @@ pub mod descriptor;
 pub mod onnx_mask;
 pub mod registry;
 pub mod rmbg;
+pub mod visihue;
 
 /// Serde stays camelCase to match the frontend's comparisons ("loaded",
 /// "notDownloaded", {"error": ...}); the default PascalCase silently never matched,

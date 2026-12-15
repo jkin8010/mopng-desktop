@@ -67,7 +67,7 @@ export const useStore = create<AppState>()(
       modelDialogOpen: false,
       konvaExportFn: null,
       availableModels: [],
-      activeModelId: "birefnet-v2",
+      activeModelId: "visihue-mini-fp16",
       modelParams: {},
       modelSwitching: false,
       modelSwitchingError: null,
@@ -162,12 +162,17 @@ export const useStore = create<AppState>()(
       // v2: the default model moved from BiRefNet v1 to BiRefNet v2. Bumped twice on
       // purpose — the first attempt shipped version:1, which persist had already
       // stamped onto existing records while the move itself was skipped.
-      version: 2,
+      // v3: the default moved again to visihue-mini-fp16; old-default records follow.
+      // Explicit non-default choices (BEN3, RMBG, birefnet v1…) are kept as-is.
+      version: 3,
       migrate: (persisted: any, version: number) => {
         // Records written before the version field existed arrive as undefined here;
         // "undefined < n" is false, so normalise before comparing.
         if ((version ?? 0) < 2 && persisted?.activeModelId === "birefnet") {
           persisted.activeModelId = "birefnet-v2";
+        }
+        if ((version ?? 0) < 3 && persisted?.activeModelId === "birefnet-v2") {
+          persisted.activeModelId = "visihue-mini-fp16";
         }
         return persisted;
       },

@@ -17,7 +17,7 @@
 | 画布渲染 | Konva (react-konva) |
 | UI 组件 | Radix UI + Tailwind CSS + CVA |
 | 桌面壳 | Tauri v2 (Rust) |
-| AI 推理 | ONNX Runtime（BiRefNet v1/v2、RMBG 1.4、BEN3） |
+| AI 推理 | ONNX Runtime（BiRefNet v1/v2、RMBG 1.4、BEN3、visihue-mini） |
 | 模型来源 | ModelScope / HuggingFace / hf-mirror |
 | 包管理 | pnpm |
 
@@ -51,7 +51,8 @@ src-tauri/src/
     ├── descriptor.rs        # descriptor.json 结构
     ├── birefnet.rs          # BiRefNet v1 推理
     ├── rmbg.rs              # RMBG 1.4 推理（fp32/fp16）
-    └── onnx_mask.rs         # 通用 ONNX 掩码插件：BEN3 + BiRefNet v2 四档
+    ├── onnx_mask.rs         # 通用 ONNX 掩码插件：BEN3 + BiRefNet v2 四档
+    └── visihue.rs           # visihue-mini 插件：FP32/FP16/INT8 三档，[0,1] 输入 + alpha sigmoid + 引导滤波
 
 scripts/
 ├── export_ben3_onnx.py       # BEN3 pth → ONNX
@@ -307,7 +308,7 @@ Mopng Desktop 是一款基于 ONNX 模型的桌面端智能抠图应用，支持
 - Purpose: Plugin protocol for diverse matting models
 - Location: `src-tauri/src/models/mod.rs`
 - Methods: `id()`, `name()`, `description()`, `init()`, `is_loaded()`, `infer()`, `filename()`, `sources()`
-- Implementations: `BirefnetModel` in `src-tauri/src/models/birefnet.rs`, `RmbgModel` in `src-tauri/src/models/rmbg.rs`, `OnnxMaskModel` in `src-tauri/src/models/onnx_mask.rs` (BEN3 + BiRefNet v2 的四个变体共用一套实现，按构造函数区分元数据)
+- Implementations: `BirefnetModel` in `src-tauri/src/models/birefnet.rs`, `RmbgModel` in `src-tauri/src/models/rmbg.rs`, `OnnxMaskModel` in `src-tauri/src/models/onnx_mask.rs` (BEN3 + BiRefNet v2 的四个变体共用一套实现，按构造函数区分元数据), `VisihueModel` in `src-tauri/src/models/visihue.rs` (visihue-mini 三档精度变体按 `VisihueVariant` 枚举区分)
 - Node names are resolved from the session at init — never hardcode ONNX input/output names, exports differ per model
 - Registration: Descriptors registered in `RegistryInner.descriptors` vec; model factory in `create_model()` match arm
 - Purpose: Abstract API for Konva canvas composition engine, decoupled from React

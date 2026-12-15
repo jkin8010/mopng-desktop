@@ -103,6 +103,16 @@ pub struct ModelInfo {
     pub size_bytes: u64,
 }
 
+/// model-download-complete 事件载荷。带 model_id：下载期间用户可能已切换模型，
+/// 前端必须按下载时的模型初始化，而不是"当前选中"的那个。
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadCompleteEvent {
+    pub exists: bool,
+    pub path: String,
+    pub size_bytes: u64,
+    pub model_id: String,
+}
+
 #[tauri::command]
 pub fn check_model(app: AppHandle, model_id: Option<String>) -> Result<ModelInfo, String> {
     let id = model_id.unwrap_or_else(|| "birefnet".to_string());
@@ -183,10 +193,11 @@ async fn download_model_with_fallback(app: AppHandle, model_id: &str) -> Result<
                 }
 
                 let final_size = tokio::fs::metadata(&model_path).await.map(|m| m.len()).unwrap_or(0);
-                let _ = app.emit("model-download-complete", ModelInfo {
+                let _ = app.emit("model-download-complete", DownloadCompleteEvent {
                     exists: true,
                     path: path.clone(),
                     size_bytes: final_size,
+                    model_id: model_id.to_string(),
                 });
                 return Ok(path);
             }
@@ -286,7 +297,6 @@ async fn download_from_source(
 
     let downloaded_ref = Arc::new(AtomicU64::new(downloaded));
     let start_time = std::time::Instant::now();
-    let last_emit = Arc::new(AtomicU64::new(downloaded));
 
     // SHA256 流式累加
     let mut hasher = Sha256::new();
@@ -306,11 +316,11 @@ async fn download_from_source(
         hasher.update(&chunk);
 
         let new_downloaded = downloaded_ref.fetch_add(chunk.len() as u64, Ordering::SeqCst) + chunk.len() as u64;
-        let last = last_emit.load(Ordering::SeqCst);
         let elapsed = start_time.elapsed().as_secs_f64();
 
-        if new_downloaded.saturating_sub(last) >= 524_288 || elapsed >= 0.2 {
-            last_emit.store(new_downloaded, Ordering::SeqCst);
+        // 纯时间节流：按字节数节流在快速链路上会退化成每个 chunk 发一个事件（每秒几十个），
+        // 前端的过渡动画被高频打断重排，进度条看起来在闪烁。~150ms 一个事件足够平滑。
+        if elapsed >= 0.15 || new_downloaded >= actual_total {
             let speed = if elapsed > 0.0 { (new_downloaded as f64 / elapsed) / 1_048_576.0 } else { 0.0 };
             let eta = if speed > 0.0 && actual_total > 0 {
                 ((actual_total.saturating_sub(new_downloaded) as f64) / (speed * 1_048_576.0)) as u64

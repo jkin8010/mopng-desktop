@@ -26,6 +26,7 @@ interface ModelCompleteEvent {
   exists: boolean;
   path: string;
   size_bytes: number;
+  model_id?: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -55,6 +56,9 @@ export function ModelDialog() {
   const [showManualUrl, setShowManualUrl] = useState<boolean>(false);
   const [downloadErrors, setDownloadErrors] = useState<SourceError[]>([]);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  // 进度事件按渲染帧合并：突发事件只保留最新一个，避免高频 setModelStatus 打断过渡动画
+  const pendingProgressRef = useRef<DownloadProgressEvent | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   const activeModel = availableModels.find((m) => m.id === activeModelId);
   const modelDisplayName = activeModel?.name ?? "AI 模型";
@@ -67,19 +71,30 @@ export function ModelDialog() {
     let unlistenComplete: UnlistenFn | null = null;
 
     const setupListeners = async () => {
+      const applyProgress = () => {
+        rafRef.current = null;
+        const payload = pendingProgressRef.current;
+        if (!payload || !mounted) return;
+        pendingProgressRef.current = null;
+        const { bytes_downloaded, total_bytes, percentage, speed_mbps } = payload;
+        setModelStatus({
+          ...useStore.getState().modelStatus,
+          bytesDownloaded: bytes_downloaded,
+          totalBytes: total_bytes,
+          progress: percentage,
+          speed: speed_mbps,
+          downloading: true,
+        });
+      };
+
       unlistenProgress = await listen<DownloadProgressEvent>(
         "model-download-progress",
         (event) => {
           if (!mounted) return;
-          const { bytes_downloaded, total_bytes, percentage, speed_mbps } = event.payload;
-          setModelStatus({
-            ...useStore.getState().modelStatus,
-            bytesDownloaded: bytes_downloaded,
-            totalBytes: total_bytes,
-            progress: percentage,
-            speed: speed_mbps,
-            downloading: true,
-          });
+          pendingProgressRef.current = event.payload;
+          if (rafRef.current == null) {
+            rafRef.current = requestAnimationFrame(applyProgress);
+          }
         }
       );
 
@@ -88,8 +103,12 @@ export function ModelDialog() {
         (event) => {
           if (!mounted) return;
           const { exists, path, size_bytes } = event.payload;
+          // 事件是全局的，模型 id 用下载时下发的那一个；旧载荷（无 model_id）退回当前选中。
+          // 不能用挂载时的闭包值——下载前切换过模型的话那是过期快照，
+          // 会把新权重 init 进旧模型的槽位（fp32 进 ben3 事故的根因）。
+          const downloadedModelId = event.payload.model_id ?? useStore.getState().activeModelId;
           // 加载模型到内存
-          invoke("init_model", { modelId: activeModelId, modelPath: path }).catch(
+          invoke("init_model", { modelId: downloadedModelId, modelPath: path }).catch(
             (e) => console.warn("初始化模型失败:", e)
           );
           setModelStatus({
@@ -109,6 +128,7 @@ export function ModelDialog() {
 
     return () => {
       mounted = false;
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
       unlistenProgress?.();
       unlistenComplete?.();
     };

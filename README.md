@@ -5,7 +5,7 @@
 
 基于 **Tauri + React + BiRefNet** 的本地 AI 抠图客户端，所有图片处理均在本地完成，无需上传云端，保护您的隐私与数据安全。
 
-[![Version](https://img.shields.io/badge/version-0.5.6-blue)](https://github.com/jkin8010/mopng-desktop)
+[![Version](https://img.shields.io/badge/version-0.6.0-blue)](https://github.com/jkin8010/mopng-desktop)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
@@ -24,7 +24,7 @@
 | 👁️ 实时预览 | ✅ | 支持原图 / 遮罩 / 透明 / 白底 / 黑底 |
 | 📐 尺寸调整 | ✅ | 等比缩放或指定宽高，多模板支持 |
 | 📦 批量导出 | ✅ | PNG / JPG / WebP 格式 |
-| 🔌 多模型切换 | ✅ | BiRefNet / BiRefNet v2（通用·Lite·COD·HRSOD）/ RMBG 1.4 / BEN3，热切换无需重启 |
+| 🔌 多模型切换 | ✅ | BiRefNet / BiRefNet v2（通用·Lite·COD·HRSOD）/ RMBG 1.4 / BEN3 / visihue-mini（FP16·INT8·FP32），热切换无需重启 |
 | 🧩 插件系统 | ✅ | descriptor.json 自动发现，扩展新模型 |
 | 🖥️ 无边框界面 | ✅ | 现代化毛玻璃 UI，沉浸式体验 |
 | 🔒 完全本地 | ✅ | 图片不离开您的电脑 |
@@ -207,12 +207,24 @@ mopng-desktop/
 
 ### AI 模型
 
-> 默认模型是 **BiRefNet v2**（DIS5K 通用档）。旧版本默认的 BiRefNet v1 会通过
-> persist 迁移自动切换过去；仍可在下拉框里换回 v1 / Lite / COD / HRSOD / BEN3。
+> 默认模型是 **visihue-mini (FP16)**（自研高频抠图）。历史默认（BiRefNet v1 → v2 →
+> visihue-mini）会通过 persist 迁移自动跟进；仍可在下拉框里换回 v1 / v2 系列 / BEN3 / RMBG。
 
 - **[BiRefNet](https://github.com/ZhengPeng7/BiRefNet)** — 双边参考网络抠图模型
 - **[BiRefNet v2](https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K)** — DINOv3 编码器 + 双分支解码
 - **[BEN3](https://huggingface.co/PramaLLC/BEN3)** — Background Erase Network，DINOv3 编码器 + 多假设分割
+- **[visihue-mini](https://modelscope.cn/models/jkin8010/visihue-mini)** — 自研高频抠图模型（DINOv3 ViT-B + 循环解码器 + 6 尺度 BiRef 金字塔，97.6M 参数）。官方发布 ONNX，三档精度可应用内直接下载：
+>
+> | 变体 | 模型 id | 权重 | 特点 |
+> |------|---------|------|------|
+> | FP16 (W16A32) | `visihue-mini-fp16` | `model_fp16.onnx`（196MB） | 精度与 FP32 等价，推荐 |
+> | INT8 (W8A32) | `visihue-mini-int8` | `model_int8_w8a32.onnx`（101MB） | 体积最小、冷加载最快 |
+> | FP32 | `visihue-mini-fp32` | `model.onnx`（391MB） | 全精度基准 |
+>
+> 输入为 `[0,1]` RGB（图内自带 ImageNetNorm，外部不做 mean/std）；后端按形状取 `alpha` logits，
+> sigmoid 后双三次放大回原图分辨率；超过 1024px 的图片默认启用原图颜色引导滤波细化边缘
+> （可在「模型参数」里关闭）。Rust 管线与官方 Gradio 参考实现在真实用户图上逐像素对齐
+> （1024² 输入 IoU 1.0000 / 平均差 0，2048² 输入 IoU 0.9992）。
 - **ONNX Runtime** — 跨平台推理引擎
 
 > 官方权重与 ONNX 情况（2026-12 核对）：
@@ -255,7 +267,8 @@ mopng-desktop/
 | v0.5.3 | Windows 链接路径修正（ORT_LIB_LOCATION 指向 lib 目录） | ✅ 已发布 |
 | v0.5.4 | macOS Intel (x86_64) 支持：ort 锁 api-18 + ORT 1.18.1 x64 dylib 随包分发 | ✅ 已发布 |
 | v0.5.5 | Intel 打包链路收尾（移除旧的 Frameworks 后处理，改为校验 Resources 内的 dylib） | ✅ 已发布 |
-| v0.5.6 | Intel 版 dylib 用 Developer ID 同身份签名（否则 dyld 拒载） | ✅ 当前 |
+| v0.5.6 | Intel 版 dylib 用 Developer ID 同身份签名（否则 dyld 拒载） | ✅ 已发布 |
+| v0.6.0 | 接入自研模型 visihue-mini（FP16/INT8/FP32 应用内下载 + SHA256 强校验），默认模型切换为 visihue-mini-fp16，新装下载入口与进度条体验修复 | ✅ 当前 |
 | v1.0.0 | 稳定版、多语言、自动更新 | 📋 |
 
 ---
