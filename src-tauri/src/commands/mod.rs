@@ -69,15 +69,15 @@ pub async fn process_image(
         _ => "png",
     };
 
-    let output_filename = format!(
-        "{}_matting.{}",
+    // 输出名带唯一后缀：不同目录的同名图片各自有独立的结果文件，
+    // 否则后处理的会覆盖先处理的（前端两个 task 指向同一文件，mask/预览互相串）
+    let unique_stem = unique_stem(
         img_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("output"),
-        ext
     );
-
+    let (output_filename, preview_filename) = build_output_names(&unique_stem, ext);
     let output_path = output_dir.join(&output_filename);
 
     println!(
@@ -120,13 +120,6 @@ pub async fn process_image(
 
     // Generate transparent preview for canvas display (no background baked in)
     // Canvas background div handles visual feedback for different bg types
-    let preview_filename = format!(
-        "{}_preview.png",
-        img_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("output"),
-    );
     let preview_path = output_dir.join(&preview_filename);
 
     let preview = create_preview(&output)?;
@@ -150,6 +143,20 @@ pub async fn process_image(
         preview_path: preview_path.to_string_lossy().to_string(),
         mask_data_url,
     })
+}
+
+/// `<stem>_<uuid 前 8 位>`。uuid 取前 8 位十六进制：一次会话批量处理碰撞概率可忽略。
+fn unique_stem(stem: &str) -> String {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    format!("{}_{}", stem, &id[..8])
+}
+
+/// 结果文件与预览文件共享同一个唯一 stem，保证一一配对。
+fn build_output_names(unique_stem: &str, ext: &str) -> (String, String) {
+    (
+        format!("{}_matting.{}", unique_stem, ext),
+        format!("{}_preview.png", unique_stem),
+    )
 }
 
 /// Generate a thumbnail for the given image
@@ -549,4 +556,52 @@ fn parse_color(hex: &str) -> Option<(u8, u8, u8)> {
     let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
 
     Some((r, g, b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 同名图片的核心回归：同一 stem 两次命名必须得到不同文件名，
+    /// 否则不同目录的同名图片会互相覆盖结果（mask/预览串图的根因）。
+    #[test]
+    fn unique_stem_differs_across_calls() {
+        let a = unique_stem("photo");
+        let b = unique_stem("photo");
+        assert_ne!(a, b, "同一 stem 的两次命名不能相同");
+        assert!(a.starts_with("photo_"));
+        assert_eq!(a.len(), "photo_".len() + 8, "唯一段是 uuid 前 8 位十六进制");
+        assert!(a["photo_".len()..].chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn unique_stem_keeps_stem_verbatim() {
+        // 带 点 / 空格 / unicode 的 stem 原样保留，只追加唯一段
+        let s = unique_stem("IMG_2024.backup");
+        assert!(s.starts_with("IMG_2024.backup_"));
+        let s = unique_stem("主 图");
+        assert!(s.starts_with("主 图_"));
+    }
+
+    #[test]
+    fn build_output_names_pairs_output_and_preview() {
+        let stem = unique_stem("photo");
+        let (output, preview) = build_output_names(&stem, "png");
+        assert_eq!(output, format!("{}_matting.png", stem));
+        assert_eq!(preview, format!("{}_preview.png", stem));
+
+        // 结果与预览必须共享同一 stem，前端 task 与文件才一一对应
+        let (output_jpg, preview_jpg) = build_output_names(&stem, "jpg");
+        assert_eq!(output_jpg, format!("{}_matting.jpg", stem));
+        assert_eq!(preview_jpg, format!("{}_preview.png", stem));
+    }
+
+    #[test]
+    fn build_output_names_unique_for_same_input_stem() {
+        // 模拟两张不同目录、同名的图片各处理一次：四个文件名互不相同
+        let (o1, p1) = build_output_names(&unique_stem("same"), "png");
+        let (o2, p2) = build_output_names(&unique_stem("same"), "png");
+        assert_ne!(o1, o2);
+        assert_ne!(p1, p2);
+    }
 }
